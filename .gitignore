@@ -1,0 +1,54 @@
+# 依赖
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# 原生生成目录（CNG：由 expo prebuild 生成，不入库）
+/ios
+/android
+
+# 签名密钥与凭据（绝不入库）
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.pem
+*.mobileprovision
+/release-signing.properties
+/private/
+
+# 本机配置（绝不入库）
+/scripts/.local.env
+/scripts/*.local.env
+
+# 构建产物
+**/build/
+/*.apk
+*.tsbuildinfo
+
+# Python（迁移脚本）
+__pycache__/
+*.py[cod]
+
+# 真实宝宝健康数据（绝不入库）
+恩恩数据.xlsx
+/migration-out/
+
+# 第三方 App 截图（仅本地参考，避免版权与体积问题）
+/参考截图/
+
+# Metro / 调试
+.metro-health-check*
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+.kotlin/
+*.orig.*

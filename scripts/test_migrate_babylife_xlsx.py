@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""migrate_babylife_xlsx.py 纯逻辑函数的单元测试（不依赖真实 xlsx 文件）。
+
+运行：
+    python3 -m unittest discover -s scripts -p 'test_*.py' -v
+    python3 scripts/test_migrate_babylife_xlsx.py
+"""
+
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from migrate_babylife_xlsx import (
+    Migrator,
+    _named_handler,
+    build_report,
+    classify_note,
+    column_index_from_ref,
+    duration_exceeds_tolerance,
+    normalize_text,
+    parse_datetime_ms,
+    parse_duration_minutes,
+    parse_minutes_loose,
+    parse_tz_offset,
+    parse_value_unit,
+    slugify,
+)
+
+TZ8 = timezone(timedelta(hours=8))
+DIAPER_WORDS = ('膏', '干', '稀')
+
+
+def epoch_ms(year, month, day, hour, minute, second=0):
+    dt = datetime(year, month, day, hour, minute, second, tzinfo=TZ8)
+    return int(round(dt.timestamp() * 1000))
+
+
+class TestParseDurationMinutes(unittest.TestCase):
+    def test_task_examples(self):
+        self.assertEqual(parse_duration_minutes('10小时30分钟'), 630)
+        self.assertEqual(parse_duration_minutes('31分钟'), 31)
+        self.assertEqual(parse_duration_minutes('2小时28分钟'), 148)
+        self.assertEqual(parse_duration_minutes('1小时'), 60)
+
+    def test_multi_digit_and_zero(self):
+        self.assertEqual(parse_duration_minutes('12小时05分钟'), 725)
+        self.assertEqual(parse_duration_minutes('100分钟'), 100)
+        self.assertEqual(parse_duration_minutes('0分钟'), 0)
+        self.assertEqual(parse_duration_minutes('0小时0分钟'), 0)
+
+    def test_whitespace_tolerated(self):
+        self.assertEqual(parse_duration_minutes(' 31分钟 '), 31)
+        self.assertEqual(parse_duration_minutes('10 小时 30 分钟'), 630)
+
+    def test_invalid_returns_none(self):
+        self.assertIsNone(parse_duration_minutes(''))
+        self.assertIsNone(parse_duration_minutes(None))
+        self.assertIsNone(parse_duration_minutes('30'))          # 纯数字，缺单位
+        self.assertIsNone(parse_duration_minutes('10小时30'))     # 缺「分钟」
+        self.assertIsNone(parse_duration_minutes('abc'))
+        self.assertIsNone(parse_duration_minutes('4 ml'))        # 数值+单位不是时长
+
+
+class TestParseValueUnit(unittest.TestCase):
+    def test_task_examples(self):
+        self.assertEqual(parse_value_unit('70 ml'), (70.0, 'ml'))
+        self.assertEqual(parse_value_unit('15 ml'), (15.0, 'ml'))
+        self.assertEqual(parse_value_unit('2 ml'), (2.0, 'ml'))
+
+    def test_other_units(self):
+        self.assertEqual(parse_value_unit('36.8 ℃'), (36.8, '℃'))
+        self.assertEqual(parse_value_unit('70 cm'), (70.0, 'cm'))
+        self.assertEqual(parse_value_unit('9.5 kg'), (9.5, 'kg'))
+        self.assertEqual(parse_value_unit('500 g'), (500.0, 'g'))
+        self.assertEqual(parse_value_unit('70ml'), (70.0, 'ml'))
+        self.assertEqual(parse_value_unit('70 ML'), (70.0, 'ml'))
+
+    def test_bare_number(self):
+        self.assertEqual(parse_value_unit('70'), (70.0, None))
+
+    def test_invalid_returns_none(self):
+        self.assertIsNone(parse_value_unit('4分钟'))   # 时长文本不走数值解析
+        self.assertIsNone(parse_value_unit(''))
+        self.assertIsNone(parse_value_unit(None))
+        self.assertIsNone(parse_value_unit('abc'))
+        self.assertIsNone(parse_value_unit('ml'))
+        self.assertIsNone(parse_value_unit('70 ml extra'))
+
+
+class TestClassifyNote(unittest.TestCase):
+    def test_pee_numeric_and_empty(self):
+        self.assertEqual(classify_note('2'), ('count', 2))
+        self.assertEqual(classify_note('\n3'), ('count', 3))
+        self.assertEqual(classify_note('4\n'), ('count', 4))
+        self.assertEqual(classify_note(''), ('empty', None))
+        self.assertEqual(classify_note('   '), ('empty', None))
+
+    def test_diaper_consistency_and_count_mixed(self):
+        self.assertEqual(classify_note('膏', DIAPER_WORDS), ('consistency', '膏'))
+        self.assertEqual(classify_note(' 稀\n', DIAPER_WORDS), ('consistency', '稀'))
+        self.assertEqual(classify_note('干', DIAPER_WORDS), ('consistency', '干'))
+        self.assertEqual(classify_note('2', DIAPER_WORDS), ('count', 2))
+        self.assertEqual(classify_note('', DIAPER_WORDS), ('empty', None))
+
+    def test_other_text(self):
+        self.assertEqual(classify_note('红屁股', DIAPER_WORDS), ('other', '红屁股'))
+        self.assertEqual(classify_note('膏', ()), ('other', '膏'))  # 无性状词表时不误判
+
+
+class TestColumnIndexFromRef(unittest.TestCase):
+    def test_task_examples(self):
+        self.assertEqual(column_index_from_ref('A1'), 0)
+        self.assertEqual(column_index_from_ref('H5'), 7)
+        self.assertEqual(column_index_from_ref('AA1'), 26)
+        self.assertEqual(column_index_from_ref('B7'), 1)
+
+    def test_case_insensitive(self):
+        self.assertEqual(column_index_from_ref('h5'), 7)
+
+    def test_invalid_raises(self):
+        self.assertRaises(ValueError, column_index_from_ref, '1A')
+        self.assertRaises(ValueError, column_index_from_ref, '')
+        self.assertRaises(ValueError, column_index_from_ref, None)
+
+
+class TestParseDatetimeMs(unittest.TestCase):
+    def test_with_seconds(self):
+        self.assertEqual(parse_datetime_ms('2025-06-15 21:30:26', TZ8),
+                         epoch_ms(2025, 6, 15, 21, 30, 26))
+
+    def test_without_seconds(self):
+        self.assertEqual(parse_datetime_ms('2025-06-16 08:00', TZ8),
+                         epoch_ms(2025, 6, 16, 8, 0))
+
+    def test_whitespace_tolerated(self):
+        self.assertEqual(parse_datetime_ms(' 2025-06-15 21:30:26 ', TZ8),
+                         epoch_ms(2025, 6, 15, 21, 30, 26))
+
+    def test_other_timezone(self):
+        tz = timezone(timedelta(hours=-5))
+        self.assertEqual(parse_datetime_ms('2025-06-15 21:30:26', tz),
+                         int(round(datetime(2025, 6, 15, 21, 30, 26,
+                                            tzinfo=timezone(timedelta(hours=-5)))
+                                  .timestamp() * 1000)))
+
+    def test_invalid_returns_none(self):
+        self.assertIsNone(parse_datetime_ms('', TZ8))
+        self.assertIsNone(parse_datetime_ms(None, TZ8))
+        self.assertIsNone(parse_datetime_ms('2026-13-01 00:00:00', TZ8))   # 非法月份
+        self.assertIsNone(parse_datetime_ms('2026/02/28 21:30', TZ8))      # 非约定的分隔符
+        self.assertIsNone(parse_datetime_ms('2025-06-15', TZ8))            # 缺时间部分，不猜测
+        self.assertIsNone(parse_datetime_ms('昨天晚上', TZ8))
+
+
+class TestDurationCrossCheck(unittest.TestCase):
+    """规则 4：结束-开始为权威值；与「时长」差 > 1 分钟才告警。"""
+
+    def setUp(self):
+        # 示例：2025-06-15 21:30:26 → 2025-06-16 08:00:00 = 10h29m34s
+        self.start = epoch_ms(2025, 6, 15, 21, 30, 26)
+        self.end = epoch_ms(2025, 6, 16, 8, 0, 0)
+
+    def test_rounded_duration_within_tolerance(self):
+        # 「时长」10小时30分钟 = 630 分钟，时间差 10h29m34s，差 26 秒 ≤ 1 分钟 → 不告警
+        self.assertFalse(duration_exceeds_tolerance(630, self.start, self.end))
+
+    def test_real_mismatch_warns(self):
+        self.assertTrue(duration_exceeds_tolerance(600, self.start, self.end))
+
+    def test_exact_tolerance_boundary(self):
+        # 「时长」630 分钟 = 37800000ms；时间差比它多恰好 60000ms → 不告警；多 60001ms → 告警
+        self.assertFalse(duration_exceeds_tolerance(630, 0, 37860000))
+        self.assertTrue(duration_exceeds_tolerance(630, 0, 37860001))
+
+    def test_missing_inputs_never_warn(self):
+        self.assertFalse(duration_exceeds_tolerance(None, 0, 1))
+        self.assertFalse(duration_exceeds_tolerance(630, None, 1))
+        self.assertFalse(duration_exceeds_tolerance(630, 0, None))
+
+
+class TestNormalizeText(unittest.TestCase):
+    def test_newline_replaced_and_stripped(self):
+        self.assertEqual(normalize_text('  a\nb  '), 'a b')
+        self.assertEqual(normalize_text('\n3'), '3')
+        self.assertEqual(normalize_text('4\n'), '4')
+        self.assertEqual(normalize_text('a\r\nb'), 'a b')
+
+    def test_none_and_plain(self):
+        self.assertEqual(normalize_text(None), '')
+        self.assertEqual(normalize_text('膏'), '膏')
+
+
+class TestSlugify(unittest.TestCase):
+    def test_basic(self):
+        self.assertEqual(slugify('DHA'), 'dha')
+        self.assertEqual(slugify('晒太阳'), '晒太阳')
+        self.assertEqual(slugify('Baby Oil'), 'baby-oil')
+
+    def test_empty_result(self):
+        self.assertEqual(slugify('!!!'), '')
+
+
+class TestParseTzOffset(unittest.TestCase):
+    def test_valid(self):
+        self.assertEqual(parse_tz_offset('+08:00'), timezone(timedelta(hours=8)))
+        self.assertEqual(parse_tz_offset('-05:30'), timezone(timedelta(hours=-5, minutes=-30)))
+        self.assertEqual(parse_tz_offset('+0800'), timezone(timedelta(hours=8)))
+
+    def test_invalid_raises(self):
+        self.assertRaises(ValueError, parse_tz_offset, '08:00')
+        self.assertRaises(ValueError, parse_tz_offset, 'abc')
+
+
+class TestParseMinutesLoose(unittest.TestCase):
+    """左侧/右侧时长列：实测为裸分钟数，也容忍中文时长格式。"""
+
+    def test_bare_and_chinese(self):
+        self.assertEqual(parse_minutes_loose('4'), 4)
+        self.assertEqual(parse_minutes_loose('226'), 226)
+        self.assertEqual(parse_minutes_loose('4分钟'), 4)
+        self.assertEqual(parse_minutes_loose('10小时30分钟'), 630)
+
+    def test_invalid(self):
+        self.assertIsNone(parse_minutes_loose(''))
+        self.assertIsNone(parse_minutes_loose(None))
+        self.assertIsNone(parse_minutes_loose('abc'))
+        self.assertIsNone(parse_minutes_loose('-4'))
+
+
+class TestBreastfeedHandler(unittest.TestCase):
+    """母乳行级规则：类型/侧别、瓶喂、缺结束时间反推、空选项、裸分钟。"""
+
+    def setUp(self):
+        self.mig = Migrator(TZ8)
+
+    def test_direct_side_mapping(self):
+        start = epoch_ms(2025, 6, 16, 2, 45)
+        rec = self.mig._h_breast('母乳（恩恩）', 2,
+                                 {'开始时间': '2025-06-16 02:45:00',
+                                  '结束时间': '2025-06-16 02:49:00',
+                                  '量': '4分钟', '选项': '左侧'}, start)
+        self.assertEqual(rec['typeId'], 'breastfeed')
+        self.assertEqual(rec['side'], 'left')
+        self.assertEqual(rec['endedAt'], epoch_ms(2025, 6, 16, 2, 49))
+        self.assertEqual(rec['detail'], {'statedMinutes': 4})  # 左侧时长为空则不写
+
+    def test_bottle_becomes_volume(self):
+        rec = self.mig._h_breast('母乳（恩恩）', 3,
+                                 {'开始时间': '2025-06-16 10:05:00',
+                                  '量': '70 ml', '选项': '瓶喂'},
+                                 epoch_ms(2025, 6, 16, 10, 5))
+        self.assertEqual(rec['typeId'], 'breastmilk_bottle')
+        self.assertIsNone(rec['side'])
+        self.assertEqual(rec['amount'], 70.0)
+        self.assertEqual(rec['unit'], 'ml')
+        self.assertIsNone(rec['endedAt'])
+
+    def test_missing_end_derived_from_qty_with_warning(self):
+        start = epoch_ms(2025, 6, 16, 2, 45)
+        rec = self.mig._h_breast('母乳（恩恩）', 4,
+                                 {'开始时间': '2025-06-16 02:45:00',
+                                  '量': '4分钟', '选项': '右侧'}, start)
+        self.assertEqual(rec['endedAt'], start + 4 * 60000)
+        self.assertTrue(any(w['category'] == 'derived_end_time'
+                            for w in self.mig.warnings))
+
+    def test_empty_option_still_breastfeed_with_null_side(self):
+        rec = self.mig._h_breast('母乳（恩恩）', 5,
+                                 {'开始时间': '2026-04-29 21:18:00',
+                                  '结束时间': '2026-04-29 21:26:00',
+                                  '量': '8分钟', '选项': ''},
+                                 epoch_ms(2026, 4, 29, 21, 18))
+        self.assertEqual(rec['typeId'], 'breastfeed')
+        self.assertIsNone(rec['side'])
+        self.assertTrue(any(w['category'] == 'option_missing'
+                            for w in self.mig.warnings))
+
+    def test_unknown_option_skips_row(self):
+        rec = self.mig._h_breast('母乳（恩恩）', 6,
+                                 {'开始时间': '2025-06-16 10:05:00', '选项': '??'},
+                                 epoch_ms(2025, 6, 16, 10, 5))
+        self.assertIsNone(rec)
+        self.assertTrue(any(w['category'] == 'option_unknown'
+                            for w in self.mig.warnings))
+
+    def test_left_minutes_bare_number(self):
+        rec = self.mig._h_breast('母乳（恩恩）', 7,
+                                 {'开始时间': '2026-04-29 10:51:00',
+                                  '结束时间': '2026-04-29 10:57:43',
+                                  '量': '6分钟', '选项': '左侧',
+                                  '左侧时长': '6'},
+                                 epoch_ms(2026, 4, 29, 10, 51))
+        self.assertEqual(rec['detail']['leftMinutes'], 6)
+
+
+class TestMissingSourceWarnings(unittest.TestCase):
+    """源单元格为空 → missing_source_*；有内容但解析失败 → 原有告警，两类不合并。"""
+
+    def setUp(self):
+        self.mig = Migrator(TZ8)
+
+    def test_water_empty_volume_warns_missing_source_value(self):
+        rec = self.mig._h_water('喝水（恩恩）', 2,
+                                {'时间': '2025-06-16 10:00:00', '量': ''},
+                                epoch_ms(2025, 6, 16, 10, 0))
+        self.assertIsNone(rec['amount'])   # 保持缺失，不用 0 补
+        self.assertIsNone(rec['unit'])
+        self.assertEqual([w['category'] for w in self.mig.warnings],
+                         ['missing_source_value'])
+
+    def test_bottle_empty_volume_warns_missing_source_value(self):
+        rec = self.mig._h_breast('母乳（恩恩）', 2,
+                                 {'开始时间': '2025-06-16 10:05:00',
+                                  '量': '', '选项': '瓶喂'},
+                                 epoch_ms(2025, 6, 16, 10, 5))
+        self.assertEqual(rec['typeId'], 'breastmilk_bottle')
+        self.assertIsNone(rec['amount'])
+        self.assertEqual([w['category'] for w in self.mig.warnings],
+                         ['missing_source_value'])
+
+    def test_unparseable_volume_still_value_invalid(self):
+        rec = self.mig._h_water('喝水（恩恩）', 2,
+                                {'时间': '2025-06-16 10:00:00', '量': 'abc'},
+                                epoch_ms(2025, 6, 16, 10, 0))
+        self.assertIsNone(rec['amount'])
+        self.assertEqual([w['category'] for w in self.mig.warnings],
+                         ['value_invalid'])   # 解析失败不归入 missing_source_value
+
+    def test_solid_empty_name_warns_missing_source_name(self):
+        rec = self.mig._h_solid('辅食（恩恩）', 2,
+                                {'时间': '2025-06-16 12:00:00',
+                                 '结束时间': '2025-06-16 12:10:00', '名称': ''},
+                                epoch_ms(2025, 6, 16, 12, 0))
+        self.assertEqual(rec['typeId'], 'solid')
+        self.assertNotIn('detail', rec)    # detail.name 缺失，不用空串补
+        self.assertEqual([w['category'] for w in self.mig.warnings],
+                         ['missing_source_name'])
+
+    def test_medication_empty_name_warns_missing_source_name(self):
+        rec = _named_handler('medication')(
+            self.mig, '用药（恩恩）', 2,
+            {'时间': '2025-06-16 09:00:00', '名称': ''},
+            epoch_ms(2025, 6, 16, 9, 0))
+        self.assertEqual(rec['typeId'], 'medication')
+        self.assertNotIn('detail', rec)
+        self.assertEqual([w['category'] for w in self.mig.warnings],
+                         ['missing_source_name'])
+
+    def test_report_shows_raw_even_when_empty_for_new_categories(self):
+        self.mig.warn('missing_source_value', '喝水（恩恩）', 5, '「量」为空', raw='')
+        report = build_report('x.xlsx', 'hash', '+08:00', 'now', self.mig,
+                              {'records': []})
+        self.assertIn("[missing_source_value] 喝水（恩恩） 第5行", report)
+        self.assertIn("｜原始: ''", report)
+
+    def test_report_rendering_of_existing_categories_unchanged(self):
+        self.mig.warn('option_missing', '母乳（恩恩）', 9, '母乳「选项」为空')
+        report = build_report('x.xlsx', 'hash', '+08:00', 'now', self.mig,
+                              {'records': []})
+        self.assertIn('[option_missing] 母乳（恩恩） 第9行: 母乳「选项」为空\n', report)
+        self.assertNotIn('原始', report)   # 既有类别空 raw 仍不显示「原始」段
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
