@@ -6,12 +6,16 @@
 
 import { useMemo } from 'react';
 import { StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getDbStatus, type DbStatus } from '../../src/db/expoAdapter.ts';
 import { fontSize, fontWeight, getTokens, spacing } from '../../src/theme/tokens.ts';
 
 export default function MineScreen() {
   const tokens = getTokens(useColorScheme());
+  // 顶部安全区：标题原先是固定 marginTop: spacing.xl，实测 top=94px 落进
+  // 136px 的状态栏条内（被状态栏图标压住）→ 叠加 insets.top
+  const insets = useSafeAreaInsets();
   // getDbStatus 是同步读；初始化已由根布局保证。异常时显示错误而不是白屏。
   const status = useMemo<{ status: DbStatus | null; error: string | null }>(() => {
     try {
@@ -23,7 +27,9 @@ export default function MineScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: tokens.bg }]}>
-      <Text testID="mine-title" style={[styles.title, { color: tokens.textPrimary }]}>
+      <Text
+        testID="mine-title"
+        style={[styles.title, { color: tokens.textPrimary, marginTop: spacing.xl + insets.top }]}>
         我的
       </Text>
 
@@ -63,7 +69,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: fontSize.xxl,
     fontWeight: fontWeight.bold,
-    marginTop: spacing.xl,
+    // marginTop 的 insets.top 部分由组件内联叠加（顶部安全区）
   },
   card: {
     borderRadius: 12,

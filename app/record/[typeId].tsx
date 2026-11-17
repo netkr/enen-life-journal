@@ -30,6 +30,7 @@ import { detailLabel, parseInputSchema } from '../../src/components/recordSchema
 import { getActivityType, getRecordById, updateRecord } from '../../src/db/queries.ts';
 import type { ActivityTypeRow, RecordRow } from '../../src/db/types.ts';
 import { fmtNum } from '../../src/logic/format.ts';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { fontSize, fontWeight, getTokens, radius, spacing } from '../../src/theme/tokens.ts';
 
@@ -56,6 +57,9 @@ function pad2(n: number): string {
 
 export default function RecordModal() {
   const tokens = getTokens(useColorScheme());
+  // 顶部安全区（edge-to-edge 下模态页铺满整屏）：头部行必须落在状态栏之下，
+  // 否则 record-cancel 的点击被系统状态栏吞掉（M2c 实测 center y=88 点不到）
+  const insets = useSafeAreaInsets();
   const addRecord = useAppStore((s) => s.addRecord);
   const deleteRecord = useAppStore((s) => s.deleteRecord);
 
@@ -131,7 +135,11 @@ export default function RecordModal() {
   // 编辑模式同理：待编辑记录不存在或已删除时不渲染表单
   if (type === null || (isEdit && existing === null)) {
     return (
-      <View style={[styles.container, { backgroundColor: tokens.bg }]}>
+      <View
+        style={[
+          styles.container,
+          { backgroundColor: tokens.bg, paddingTop: insets.top + spacing.xl },
+        ]}>
         <Text
           testID="record-error"
           style={[styles.error, { color: tokens.primary }]}>
@@ -237,7 +245,11 @@ export default function RecordModal() {
   };
 
   return (
-    <View style={[styles.container, { backgroundColor: tokens.bg }]}>
+    <View
+      style={[
+        styles.container,
+        { backgroundColor: tokens.bg, paddingTop: insets.top + spacing.xl },
+      ]}>
       <View style={styles.header}>
         <Text testID="record-title" style={[styles.title, { color: tokens.textPrimary }]}>
           {isEdit ? `编辑${type.name}` : type.name}
@@ -362,9 +374,8 @@ export default function RecordModal() {
             </Text>
           </Pressable>
 
-          {/* 删除（仅编辑模式）：放在表单尾部而非头部——模态页顶部被系统状态栏
-              覆盖（edge-to-edge），头部按钮的坐标点击到不了应用；表单尾部在
-              状态栏之下，与 record-save 同一可靠区域 */}
+          {/* 删除（仅编辑模式）：放在表单尾部而非头部——与 record-save 同一可靠
+              区域（远离输入法与手势条）；头部行已有安全区处理，不再被状态栏遮挡 */}
           {isEdit && (
             <Pressable testID="record-delete" onPress={onDelete} style={styles.deleteBtn}>
               <Text style={[styles.deleteText, { color: tokens.primary }]}>删除这条记录</Text>
@@ -379,7 +390,8 @@ export default function RecordModal() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    paddingTop: spacing.xl,
+    // 顶部安全区由组件内 insets.top + spacing.xl 内联提供（两条渲染路径共用）：
+    // 固定 paddingTop: spacing.xl 只有 20dp，头部会落进状态栏条
     paddingBottom: spacing.xl,
   },
   header: {

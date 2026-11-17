@@ -300,6 +300,77 @@ fresh_dump() {
   ui_xml="$("$adb_bin" -s "$serial" shell cat "$DEVICE_XML" | tr -d '\r')"
 }
 
+# System status-bar height (top inset, px) parsed from dumpsys — never
+# hardcoded. Prints an empty string when unparsable; callers decide whether
+# that is fatal (the status-bar guard below treats it as fatal, the scroll
+# clamp in [8] keeps its fallback-0 behavior).
+parse_status_inset() {
+  "$adb_bin" -s "$serial" shell dumpsys window displays 2>/dev/null |
+    sed -E -n 's/.*overrideNonDecorInsets=\[[0-9]+,([0-9]+)\]\[[0-9]+,[0-9]+\].*/\1/p' |
+    head -1 | tr -d '\r'
+}
+
+# --- status-bar guard (safe-area regression canary) --------------------------
+# With edge-to-edge rendering, a clickable control whose CENTER lies inside
+# the system status-bar strip [0, status_inset) is covered by the status bar,
+# and taps aimed at it are swallowed by the system before they reach the app
+# (measured in M2c: the edit modal's header button at center y=88 was
+# untappable with a 136px status bar — the bug this guard exists to catch,
+# proven by a controlled before/after experiment).
+# Asserts, on the CURRENT dump $ui_xml, that NO clickable node of this app has
+# its center inside the strip:
+#   - the strip height comes from parse_status_inset (never hardcoded); an
+#     unparsable inset FAILS instead of silently disabling the assertion;
+#   - nodes entirely outside the viewport are skipped (RN keeps scrolled-out
+#     children in dumps with out-of-viewport bounds — same rule as
+#     visible_center_match); a node CUT by the top edge still counts, because
+#     its center then sits in the strip exactly like the measured bug;
+#   - on violation it prints the offending nodes (resource-id, bounds, center
+#     y, strip height) and FAILS.
+assert_no_clickable_in_status_bar() {
+  local label="$1" inset line rid bounds x1 y1 x2 y2 cy violations
+  inset="$(parse_status_inset)"
+  case "$inset" in
+    ''|*[!0-9]*)
+      echo "FAIL: status-bar guard ($label): status-bar height unparsable from dumpsys - refusing to assert blind" >&2
+      return 1
+      ;;
+  esac
+  # viewport from the dump root (the first bounds attribute = the app window,
+  # same derivation as [10/13])
+  read -r _rx _ry guard_w guard_h <<<"$(printf '%s\n' "$ui_xml" |
+    grep -m1 -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' |
+    sed -E 's/^bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"$/\1 \2 \3 \4/')"
+  if ! [[ "$guard_w" =~ ^[0-9]+$ ]] || [ "$guard_w" -le 0 ] || \
+     ! [[ "$guard_h" =~ ^[0-9]+$ ]] || [ "$guard_h" -le 0 ]; then
+    echo "FAIL: status-bar guard ($label): no parsable root bounds in the dump (cannot derive the viewport)" >&2
+    return 1
+  fi
+  violations=""
+  # ' clickable="true"' with the leading space: 'long-clickable="true"' must
+  # not match; package filter keeps system windows out should a future dump
+  # ever contain more than the app window.
+  while IFS= read -r line; do
+    rid="$(sed -E -n 's/.*resource-id="([^"]*)".*/\1/p' <<<"$line")"
+    bounds="$(sed -E -n 's/.*bounds="\[(-?[0-9]+),(-?[0-9]+)\]\[(-?[0-9]+),(-?[0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$line")"
+    [ -z "$bounds" ] && continue
+    read -r x1 y1 x2 y2 <<<"$bounds"
+    if [ "$y2" -le 0 ] || [ "$y1" -ge "$guard_h" ] || [ "$x2" -le 0 ] || [ "$x1" -ge "$guard_w" ]; then
+      continue
+    fi
+    cy=$(( (y1 + y2) / 2 ))
+    if [ "$cy" -ge 0 ] && [ "$cy" -lt "$inset" ]; then
+      violations+="  - resource-id='${rid:-<none>}' bounds=[${x1},${y1}][${x2},${y2}] center_y=${cy} (status-bar strip: 0..$((inset - 1)))"$'\n'
+    fi
+  done < <(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep "package=\"$package\"" | grep ' clickable="true"')
+  if [ -n "$violations" ]; then
+    echo "FAIL: status-bar guard ($label): clickable node(s) centered inside the status-bar strip (height=${inset}px):" >&2
+    printf '%s' "$violations" >&2
+    return 1
+  fi
+  echo "      status-bar guard ($label): no clickable node centered inside the ${inset}px status-bar strip: OK"
+}
+
 # --- [6/13] first-run onboarding (STATE-AWARE) -> home hero asserts ---
 # Emulator: pm clear in [3/13] guarantees profile-name is present here.
 # Physical device: if the profile already exists, SKIP the fill (never wipe
@@ -435,6 +506,12 @@ if ! fresh_dump; then
   exit 1
 fi
 
+# status-bar guard: home (at rest, top of the list)
+if ! assert_no_clickable_in_status_bar "home"; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+
 # STATE-AWARE guard (matters on a reused physical device): a pre-existing
 # ongoing record would (a) make [10] pop the "先结束上一条?" Alert instead of
 # starting a timer and (b) shift the card layout so the 12th card falls off
@@ -536,8 +613,7 @@ echo "      union of both dumps = 12 cards: OK"
 # scrolling the list — observed at wm size 1080x1600, where the top-most
 # visible card's center (y=50) sat inside the gesture zone. Fallback 0 keeps
 # the previous behavior whenever the inset cannot be parsed.
-status_inset="$("$adb_bin" -s "$serial" shell dumpsys window displays 2>/dev/null |
-  sed -E -n 's/.*overrideNonDecorInsets=\[[0-9]+,([0-9]+)\]\[[0-9]+,[0-9]+\].*/\1/p' | head -1)"
+status_inset="$(parse_status_inset)"
 case "$status_inset" in
   ''|*[!0-9]*) status_inset=0 ;;
 esac
@@ -604,6 +680,12 @@ if ! fresh_dump; then exit 1; fi
 if ! assert_testid_exists "$ui_xml" record-form; then dump_fail_summary "$ui_xml"; exit 1; fi
 if ! assert_testid_exists "$ui_xml" field-amount; then dump_fail_summary "$ui_xml"; exit 1; fi
 echo "      record-form + field-amount present: OK"
+
+# status-bar guard: record modal (quick-add)
+if ! assert_no_clickable_in_status_bar "record modal (quick-add)"; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
 
 tap_testid field-amount
 sleep 1
@@ -940,6 +1022,12 @@ if ! assert_testid_exists "$ui_xml" timeline-screen; then
 fi
 echo "      timeline-screen present: OK"
 
+# status-bar guard: timeline (at rest, top of the list)
+if ! assert_no_clickable_in_status_bar "timeline"; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+
 # Today's date as the APP sees it: the device's timezone drives local-day
 # grouping, so derive the YYYY-MM-DD key from the device tz (never hardcoded).
 today_ymd="$(TZ="$device_tz" date '+%Y-%m-%d')"
@@ -1011,6 +1099,11 @@ if ! fresh_dump; then
   exit 1
 fi
 if ! assert_testid_exists "$ui_xml" record-form; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+# status-bar guard: record modal (edit)
+if ! assert_no_clickable_in_status_bar "record modal (edit)"; then
   dump_fail_summary "$ui_xml"
   exit 1
 fi
@@ -1192,4 +1285,4 @@ if [ -n "$fail_reason" ]; then
   exit 1
 fi
 
-echo "PASS: install/launch/onboarding-or-state-aware/hero+age/12-cards-via-union/quick-record/timer/timeline OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, logcat clean, screenshots: $shot_timeline / $shot"
+echo "PASS: install/launch/onboarding-or-state-aware/hero+age/12-cards-via-union/quick-record/timer/timeline OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, status-bar guards OK (home/record-modal/timeline), logcat clean, screenshots: $shot_timeline / $shot"
