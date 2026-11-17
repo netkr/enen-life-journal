@@ -4,9 +4,9 @@ import { StyleSheet, Text, View } from 'react-native';
 export default function App() {
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>恩恩日记</Text>
-      <Text style={styles.subtitle}>M0 · 地基</Text>
-      <Text style={styles.meta}>com.luxn.enenlifejournal · v1.0.0 (1)</Text>
+      <Text testID="app-title" style={styles.title}>恩恩日记</Text>
+      <Text testID="app-stage" style={styles.subtitle}>M0 · 地基</Text>
+      <Text testID="app-identity" style={styles.meta}>com.luxn.enenlifejournal · v1.0.0 (1)</Text>
       <StatusBar style="auto" />
     </View>
   );
