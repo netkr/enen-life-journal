@@ -1,10 +1,10 @@
 /**
- * 首页活动卡片的文案纯函数（M2b-2）。
+ * 首页活动卡片的文案纯函数（M2b-2），及进行中计时条的 formatElapsed。
  *
- * 从 src/components/ActivityCard.tsx 抽出：这些函数不依赖任何 RN/Expo 模块，
- * 放到 src/logic/ 既能用 node:test 直接单测，也受 tests/purity.test.ts 的
- * 「src/logic 不引入 react-native / expo / require」守卫约束。
- * 类型一律 import type 引入（运行时被剥离，不会真正加载 RN/Expo 模块）。
+ * 从 src/components/ActivityCard.tsx、OngoingBar.tsx 抽出：这些函数不依赖任何
+ * RN/Expo 模块，放到 src/logic/ 既能用 node:test 直接单测，也受
+ * tests/purity.test.ts 的「src/logic 不引入 react-native / expo / require」
+ * 守卫约束。类型一律 import type 引入（运行时被剥离，不会真正加载 RN/Expo 模块）。
  */
 
 import type { ActivityTypeRow, RecordRow } from '../db/types.ts';
@@ -31,6 +31,16 @@ export function formatDurationText(ms: number): string {
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
   return m === 0 ? `${h}小时` : `${h}小时${m}分钟`;
+}
+
+/** 毫秒 → HH:MM:SS（小时不封顶，跨天计时也不回绕） */
+export function formatElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(h)}:${pad(m)}:${pad(s)}`;
 }
 
 /** 数值显示：整数原样，小数最多保留两位（80 / 80.5） */

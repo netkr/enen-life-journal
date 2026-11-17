@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {
   formatSince,
   formatDurationText,
+  formatElapsed,
   fmtNum,
   lastValueText,
   statTexts,
@@ -141,6 +142,64 @@ test('formatDurationText：2 小时 25 分 → 2小时25分钟', () => {
 test('formatDurationText：59.5s 四舍五入到 60s；负时长钳到 0', () => {
   assert.equal(formatDurationText(59_500), '1分钟');
   assert.equal(formatDurationText(-5_000), '0秒');
+});
+
+/* ----------------------------- formatElapsed ----------------------------- */
+
+test('formatElapsed：0ms → 00:00:00', () => {
+  assert.equal(formatElapsed(0), '00:00:00');
+});
+
+test('formatElapsed：999ms 不足 1 秒 → 00:00:00', () => {
+  assert.equal(formatElapsed(999), '00:00:00');
+});
+
+test('formatElapsed：恰好 1000ms → 00:00:01', () => {
+  assert.equal(formatElapsed(1_000), '00:00:01');
+});
+
+test('formatElapsed：59_000ms → 00:00:59（秒位上边界）', () => {
+  assert.equal(formatElapsed(59_000), '00:00:59');
+});
+
+test('formatElapsed：60_000ms → 00:01:00', () => {
+  assert.equal(formatElapsed(60_000), '00:01:00');
+});
+
+test('formatElapsed：61_000ms → 00:01:01', () => {
+  assert.equal(formatElapsed(61_000), '00:01:01');
+});
+
+test('formatElapsed：3_599_000ms → 00:59:59（分位上边界）', () => {
+  assert.equal(formatElapsed(3_599_000), '00:59:59');
+});
+
+test('formatElapsed：3_600_000ms → 01:00:00', () => {
+  assert.equal(formatElapsed(3_600_000), '01:00:00');
+});
+
+test('formatElapsed：3_661_000ms → 01:01:01', () => {
+  assert.equal(formatElapsed(3_661_000), '01:01:01');
+});
+
+test('formatElapsed：86_399_000ms → 23:59:59（时位上边界）', () => {
+  assert.equal(formatElapsed(86_399_000), '23:59:59');
+});
+
+test('formatElapsed：86_400_000ms（≥24 小时）小时不封顶不回绕 → 24:00:00', () => {
+  assert.equal(formatElapsed(86_400_000), '24:00:00');
+});
+
+test('formatElapsed：负数（时钟回拨）钳到 0 → 00:00:00', () => {
+  assert.equal(formatElapsed(-1), '00:00:00');
+  assert.equal(formatElapsed(-3_600_000), '00:00:00');
+});
+
+test('formatElapsed：非整秒 1500ms → 00:00:01（按 Math.floor 向下取整，不四舍五入）', () => {
+  // 实现取整方式是 Math.floor(ms / 1000)：1_499 与 1_500 都落 1 秒，
+  // 不像 formatDurationText 那样四舍五入（59_500 → 1分钟）。断言按实际行为写。
+  assert.equal(formatElapsed(1_499), '00:00:01');
+  assert.equal(formatElapsed(1_500), '00:00:01');
 });
 
 /* -------------------------------- fmtNum -------------------------------- */

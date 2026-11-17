@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 
 import { iconNameFor } from './iconMap.ts';
+import { formatElapsed } from '../logic/format.ts';
 import { useAppStore } from '../store/useAppStore.ts';
 import {
   fontSize,
@@ -17,16 +18,6 @@ import {
   radius,
   spacing,
 } from '../theme/tokens.ts';
-
-/** 毫秒 → HH:MM:SS（小时不封顶，跨天计时也不回绕） */
-export function formatElapsed(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(h)}:${pad(m)}:${pad(s)}`;
-}
 
 export function OngoingBar() {
   const tokens = getTokens(useColorScheme());
