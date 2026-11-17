@@ -427,6 +427,7 @@
   - 缺少「结束时间」的母乳行，反推 `endedAt` **全部正确**
   - `gender` / `birthdayDate` 确认为 `null`（**未编造**）；`detail` 无空值字段
 - 已记录的数据质量问题（**源数据本身如此，不是迁移丢失**）：部分辅食无「名称」，少量喝水/母乳瓶喂记录无「量」。
+- **时区假设已由用户确认**：导出设备为 UTC+8（中国大陆），故按 `+08:00` 解释正确（见 §13 第 7 条）。
 
 ---
 
@@ -459,7 +460,8 @@ activity_type(id TEXT PK,                    -- 稳定标识，如 'breastfeed'
               name, group_key, icon_key, color_key, metric_kind,
               unit TEXT NULL,                -- 'ml' | '℃' | 'cm' | 'kg' | NULL
               input_schema TEXT,             -- JSON：该类型的录入字段定义
-              sort_order INT, is_builtin INT, is_enabled INT,
+              sort_order INT, show_on_home INT NOT NULL DEFAULT 0,
+              is_builtin INT, is_enabled INT,
               user_modified INT,             -- 用户改过则升级时不覆盖
               is_deleted INT, created_at, updated_at)
 
@@ -478,7 +480,15 @@ settings(key TEXT PK, value TEXT)
 schema_version → PRAGMA user_version
 ```
 
+> **权威性说明**：上面这个代码块是**设计意图的简写**（省略了部分类型、`NOT NULL` 与默认值）。确切的列定义、约束与索引以 `src/db/schema.ts` 为准；schema **行为**的权威验证是 `tests/migrations.test.ts`（表与索引存在性、迁移幂等、23 项种子、12 项 `show_on_home`、软删语义）。
+>
+> 修改 schema 时**必须同步三处**：本文档的简写块 / `src/db/schema.ts` / `tests/migrations.test.ts`。否则会出现“文档与实现悄悄漂移”——这是本项目明确要避免的一类问题。
+
 **索引**`[借鉴]`：`record(type_id, started_at)`、`record(started_at)`、`record(is_deleted)`。
+
+**两处实现约定（已落地）**：
+- `activity_type.show_on_home`：首页默认展示哪些活动卡片（1 = 显示）。预置的 23 项里有 **12 项**为 1，见 §4.2「首页默认展示分组」。
+- `activity_type.input_schema`：**JSON 数组字符串**，元素是该类型额外的 `detail` 键名，数组顺序即表单顺序；无额外字段时为 `NULL`。例：`stool` → `["amountRatio","consistency","color"]`，`temperature` → `["method"]`。
 
 **字段设计直接对着对标产品导出的缺陷来**（见表 §4.10）：`amount`/`unit` 分列、`count` 独立成列、语义字段进 `detail` JSON —— 这样 CSV 导出映射是 1:1，不用再做"从备注里猜"的反向解析。
 
@@ -521,9 +531,10 @@ schema_version → PRAGMA user_version
 | 维度 | 选型 | 备注 |
 |---|---|---|
 | 框架 | Expo (React Native) + TypeScript | `[已核实]` 沿用竹简在同机同环境验证过的组合：**Expo ~57.0.4 / RN 0.86.0 / React 19.2.3 / TS ~6.0.3** |
-| 路由 | expo-router（或 react-navigation） | `[待验证]` M0 只有单屏、暂不需要路由；到 M2 再定并验证 |
+| 路由 | **expo-router**（`app/` 文件式路由，`main` = `expo-router/entry`） | `[已定]` M2a 起启用；底层即 react-navigation |
 | 本地库 | `expo-sqlite` | 迁移走 `user_version` |
-| 状态 | Zustand / React Context | `[待验证]` 按复杂度定 |
+| DB 接线 | `src/db/expoAdapter.ts`：把 `expo-sqlite` 适配成 `runMigrations` 需要的 `{ exec, getUserVersion, setUserVersion }` | 同一份 runner 也被 `node:sqlite` 用于测试 |
+| 状态 | **Zustand** | `[已定]` 数据以 `expo-sqlite` 为准；Zustand 只负责跨屏共享与刷新 |
 | 通知 | `expo-notifications`（本地） | 按需申请权限 |
 | 文件导出/导入 | `expo-file-system` + `expo-sharing`（导出）；`expo-document-picker`（导入选文件） | 无存储权限；`[已核实]` 竹简项目已在用这三个包 |
 | 图表 | **`react-native-svg` 自绘**（D3） | 无第三方图表库；`[已核实]` 竹简已装 `react-native-svg@15.15.4` 并在同机构建成功 |
@@ -601,6 +612,37 @@ schema_version → PRAGMA user_version
 5. **深色填充元素变浅底时，其上文字要一起变深**（键盘主键、胶囊、分段控件、英雄卡）。
 6. **大字号模式**（祖辈用户）必须验证布局不截断。
 
+### 色板（已实现，数值经 WCAG 2.x 计算）
+
+**按「分组」配色（7 色），不按「活动项」配色（23 色）** —— 避免同色相承载多个语义（那是「竹简」踩过的坑：`danger` 与 `muted` 色相几乎重合导致用户分不出）。
+
+| 角色 | Light | Dark |
+|---|---|---|
+| bg / surface / sunken | `#F6F6F8` / `#FFFFFF` / `#EFEFF2` | `#121316` / `#1E2024` / `#17181B` |
+| border | `#E2E3E7` | `#2C2E33` |
+| text primary / secondary / muted | `#1F2328` / `#5C6470` / `#656D77` | `#ECEDEF` / `#A9B0BA` / `#8A919C` |
+| primary / onPrimary | `#C33F58` / `#FFFFFF`（白字 5.03） | `#C33F58` / `#FFFFFF` |
+| group 喂养 / 睡眠 / 排泄 / 照护 / 健康 / 成长 / 营养品 | tint `#F5EFE8` `#EDEFF9` `#F2EFEC` `#E8F2F1` `#F7E9E8` `#ECF2ED` `#F2EDF6`；deep `#9B5E1D` `#4A5BC4` `#7A5C43` `#1E7874` `#B3261E` `#3C7A4F` `#7B4EA8` | tint `#342B23` `#262B41` `#2F2B2A` `#1E3032` `#392123` `#23302C` `#2F283C`；glyph `#B78B5C` `#848FD7` `#A5907F` `#62A09E` `#D07874` `#739F80` `#A587C4` |
+
+- `[已核实]` 对标产品的主色 `#E8879A` 上压白字只有 **2.51**（连大字 3.0 都不达标）→ 品牌色必须加深为 `#C33F58`（白字 **5.03**）。这是「竹简」§8.1 那条教训的再现。
+- `[已核实]` 深色模式下不能复用浅色模式的填充色：4 个分组色对深卡片对比度 < 3。深色改用「**暗底 tint + 浅色 glyph**」的成对方案。
+- `[未验证]` 配色**好不好看**尚未经人眼评审（数值达标 ≠ 美观）。首次真机看到首页后需人工确认。
+- 落地位置：`src/theme/tokens.ts`（`lightTokens` / `darkTokens` 同构）、`spacing` 4/8/12/16/20/24/32、`radius` sm8/md12/lg16/xl20/pill999、`fontSize` 12/13/14/16/18/20/24/32/40。
+
+#### 首页头区（Hero）token —— 方案 E（浅粉→浅橙渐变 + 深字）
+
+| | 渐变底 | 主文字（昵称，大字） | 次级文字（年龄行） |
+|---|---|---|---|
+| Light | `#F2AEB8` → `#F8CDAE` | `#1F2328` | `#3F4652` |
+| Dark | `#2A1B20` → `#2E2320` | `#ECEDEF` | `#A9B0BA` |
+
+计算值（渐变取最差一端）：
+
+- `[已核实]` Light：主文字对渐变两端 **8.67 / 10.78**；**次级文字不能用通用的 `textSecondary #5C6470`**（对渐变左端只有 **3.28**，不达标）→ 头区必须用专用值 `#3F4652`（**5.22 / 6.49**）。
+- `[已核实]` Dark：主文字 **14.05 / 13.01**；次级文字 `#A9B0BA` **7.53 / 6.97**。
+- `[已核实]` **「浅粉底 + 白字」在数学上不可能达标**（浅粉配白字最高 2.51，正文需 4.5）→ 因此头区只能二选一：「深底 + 白字」或「浅底 + 深字」。本次选后者（方案 E），以保留对标产品的轻盈暖调观感。
+- `[未验证]` 方案 E 的**观感**未经人眼评审（数值达标 ≠ 美观）。
+
 ---
 
 ## 10. 非功能需求
@@ -626,9 +668,9 @@ schema_version → PRAGMA user_version
 | 阶段 | 内容 | 出口条件 |
 |---|---|---|
 | M0 · 地基 | 仓库 / `.gitignore`（含 `恩恩数据.xlsx`）/ 签名密钥（含离机备份）/ 构建脚本（固定 JAVA_HOME + tsc）/ 冒烟脚本 | ✅ 构建与权限复验**已完成**（见下方 M0 实施状态）；git 仓库与冒烟脚本待完成 |
-| M1 · 数据与纯逻辑 | 表结构 + 迁移 runner + 年龄 / 时长 / 区间合并 / WHO LMS / **中文时长解析** **+ 单测** | §6 规则全部有测试并通过 |
+| M1 · 数据与纯逻辑 | 表结构 + 迁移 runner + 年龄 / 时长 / 区间合并 **+ 单测** | ✅ **已完成**（见下方 M1 实施状态） |
 | M1.5 · 迁移脚本 | `scripts/migrate_babylife_xlsx.py` + `scripts/test_migrate_babylife_xlsx.py` + 校验报告 | ✅ **已完成并通过独立验收**（见 §4.11 实施状态） |
-| M2 · 核心闭环 | 宝宝档案 + 首页 + 快捷录入 + 时间轴 + 进行中计时 | US-1/2/3 真机走查通过 |
+| M2 · 核心闭环 | **拆为 M2a 基础设施**（expo-router 骨架 / 设计 token / expo-sqlite 接线 + 迁移 seed）、**M2b 首页**（头区 / 快捷入口 / 进行中计时条 / 活动卡片流 / 宝宝档案）、**M2c 录入与时间轴**（5 种录入弹窗 / 每日汇总 / 单条编辑删除 / 计时） | M2a：模拟器上 `schema v1` + `活动类型 23` 可读；M2b/M2c：US-1/2/3 真机走查通过 |
 | M3 · 成长与健康 | 身高体重头围 + WHO 生长曲线 + 体温/用药/疫苗（含免疫程序表）/症状 | US-4/5 通过；曲线数值可用 WHO 官方表核对 |
 | M4 · 统计与数据管理 | 统计 / svg 趋势图 / 搜索 / 导出 JSON+CSV / 导入 JSON | US-6/7 通过；导出→清库→导入后**条数与合计值完全一致** |
 | M5 · 打磨与发布 | 深色模式、对比度复算、提醒、大字号、免责声明、`release.sh` | 对比度全达标；自动化走查通过；APK 权限复验通过 |
@@ -648,6 +690,22 @@ schema_version → PRAGMA user_version
 | **路径含空格与撇号（`Enen's Life Journal`）** | ✅ **未绊倒 Gradle** —— 这是 M0 要检验的重点风险，已排除 |
 
 **遗留优化项（非阻塞）**：APK 65 MB 主要来自 4 个 ABI 各打一份原生库（`libreactnative.so` 共约 25 MB、`libhermesvm.so` 约 9.4 MB）。真实用户只需 `arm64-v8a`（老设备加 `armeabi-v7a`），后续可用 ABI 拆分把体积降到约 20 MB。
+
+**M1 实施状态（2026-11-18 已完成并通过独立验收）**
+
+| 交付物 | 状态 |
+|---|---|
+| `src/db/schema.ts`（5 表 + 4 索引） | ✅ |
+| `src/db/migrations.ts`（`user_version` 驱动、幂等、版本严格递增校验、只软删） | ✅ |
+| `src/db/seed.ts`（23 项内置活动类型，12 项 `show_on_home=1`，`input_schema` 逐项与 §4.2 对齐） | ✅ |
+| `src/logic/age.ts`（日历日 + 日对齐加月 + 月末收敛 + 「零」连接词） | ✅ |
+| `src/logic/duration.ts`（跨本地日切分 / 区间合并 / 交集） | ✅ |
+| `tests/`：**48 个用例**（age 19 表驱动 / duration 16 / migrations 10 / purity 1 + 2 个独立断言） | ✅ 全绿 |
+| 测试框架 | ✅ **Node 内置**（`node:test` + `node:sqlite`），**零新增依赖** |
+| 架构纯度守卫（`src/logic/` 不得引入 RN/Expo） | ✅ 机器可检查（`tests/purity.test.ts`） |
+| 独立复核 | ✅ 主 agent 手算 15 组边界值 + 自洽性检查全部一致；含**外部权威**用例：生日 `2025-04-25` 在 `2026-11-17` 应显示 `1岁6个月零23天`（与对标产品截图逐字一致） |
+
+**M1 期间发现并修正的一个真 bug**：年龄文案漏了「零」（曾输出 `1岁6个月23天`）。根因是**本文档 §4.1 的规范写错了**，实现与测试都忠实照做了错误规范，导致 46 个用例全绿而结果不对 —— 修正方式是**拿对标产品的真实显示字符串做外部对账**，而不是拿自己写的期望值对账。
 
 ---
 
@@ -688,11 +746,11 @@ schema_version → PRAGMA user_version
 **待验证项（实施前需确认）**
 1. WHO 2006 LMS 参数表的获取方式与嵌入体积。
 2. 国家免疫规划程序表的权威来源与版本年份。
-3. expo-router 的兼容性（**已部分解决**）：竹简在同一台机器上用 Expo SDK 57 + `react-native-svg@15.15.4` 构建成功；expo-router 自身仍待验证（M0 暂不用路由）。
+3. expo-router 的兼容性（**已定并接入**）：选型已定为 expo-router（见 §7）；`react-native-svg` 已由竹简在同一台机器上用 Expo SDK 57 验证可构建；expo-router 自身的构建与运行结果见 §11 的 M2 行。
 4. 目标机型与最低 Android 版本清单。
 5. 同一时刻是否允许"睡眠 + 亲喂"并行进行中。
 6. 主页快捷入口折叠交互的具体实现（带动画）。
-7. `恩恩数据.xlsx` 无时区信息，迁移时按 `+08:00` 解释是否正确（需用户确认导出设备时区）。
+7. ✅ **已确认（2026-11-18）**：`恩恩数据.xlsx` 导出设备时区为 **UTC+8（中国大陆）**，故迁移按 `+08:00` 解释正确，记录时间戳无误。
 8. 母乳 `量` 列在"详细模式"下是否仍写时长值（影响迁移解析，实测样本里 `量` 恒为 `N分钟`）。
 
 ---
