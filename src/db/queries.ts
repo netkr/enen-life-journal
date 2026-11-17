@@ -257,6 +257,16 @@ export function softDeleteRecord(id: string): void {
 
 /* --------------------------- 统计汇总 --------------------------- */
 
+/** 按 id 读取单个未软删活动类型；无则返回 null（快捷录入弹窗用） */
+export function getActivityType(id: string): ActivityTypeRow | null {
+  return (
+    getDb().getFirstSync<ActivityTypeRow>(
+      'SELECT * FROM activity_type WHERE id = ? AND is_deleted = 0',
+      [id],
+    ) ?? null
+  );
+}
+
 /** 单个活动类型的首页统计摘要 */
 export interface TypeSummary {
   typeId: string;

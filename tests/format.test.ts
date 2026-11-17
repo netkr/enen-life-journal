@@ -1,0 +1,221 @@
+/// <reference types="node" />
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  formatSince,
+  formatDurationText,
+  fmtNum,
+  lastValueText,
+  statTexts,
+} from '../src/logic/format.ts';
+import type { ActivityTypeRow, MetricKind, RecordRow } from '../src/db/types.ts';
+import type { TypeSummary } from '../src/db/queries.ts';
+
+/* ------------------------------ fixtures ------------------------------ */
+
+/** 最小合法 ActivityTypeRow（未用到的字段给中性默认值） */
+function mkType(metricKind: MetricKind, unit: string | null = null): ActivityTypeRow {
+  return {
+    id: 't1',
+    name: '测试',
+    group_key: 'feeding',
+    icon_key: null,
+    color_key: null,
+    metric_kind: metricKind,
+    unit,
+    input_schema: null,
+    sort_order: 0,
+    show_on_home: 1,
+    is_builtin: 1,
+    is_enabled: 1,
+    user_modified: 0,
+    is_deleted: 0,
+    created_at: 0,
+    updated_at: 0,
+  };
+}
+
+/** 最小合法 RecordRow（started_at 固定 0，便于推算时长） */
+function mkRecord(fields: Partial<RecordRow> = {}): RecordRow {
+  return {
+    id: 'r1',
+    type_id: 't1',
+    started_at: 0,
+    ended_at: null,
+    amount: null,
+    unit: null,
+    count: null,
+    side: null,
+    detail: null,
+    note: null,
+    created_at: 0,
+    updated_at: 0,
+    is_deleted: 0,
+    ...fields,
+  };
+}
+
+function mkSummary(fields: Partial<TypeSummary> = {}): TypeSummary {
+  return {
+    typeId: 't1',
+    lastRecord: null,
+    todayCount: 0,
+    todayAmount: 0,
+    last24hCount: 0,
+    last24hAmount: 0,
+    ...fields,
+  };
+}
+
+/* ----------------------------- formatSince ----------------------------- */
+
+const NOW = 1_000_000_000_000;
+
+test('formatSince：差值 0 → 刚刚', () => {
+  assert.equal(formatSince(NOW, NOW), '刚刚');
+});
+
+test('formatSince：59_999ms（<1 分钟上边界）→ 刚刚', () => {
+  assert.equal(formatSince(NOW - 59_999, NOW), '刚刚');
+});
+
+test('formatSince：恰好 60_000ms → 1分钟前', () => {
+  assert.equal(formatSince(NOW - 60_000, NOW), '1分钟前');
+});
+
+test('formatSince：59 分钟（<1 小时上边界）→ 59分钟前', () => {
+  assert.equal(formatSince(NOW - 59 * 60_000, NOW), '59分钟前');
+});
+
+test('formatSince：恰好 60 分钟 → 1小时前', () => {
+  assert.equal(formatSince(NOW - 3_600_000, NOW), '1小时前');
+});
+
+test('formatSince：23 小时 59 分（<1 天上边界）→ 23小时前', () => {
+  assert.equal(formatSince(NOW - (23 * 3_600_000 + 59 * 60_000), NOW), '23小时前');
+});
+
+test('formatSince：恰好 24 小时 → 1天前', () => {
+  assert.equal(formatSince(NOW - 86_400_000, NOW), '1天前');
+});
+
+test('formatSince：跨多天 → 3天前', () => {
+  assert.equal(formatSince(NOW - 3 * 86_400_000, NOW), '3天前');
+});
+
+test('formatSince：负差值（时钟回拨）按刚发生处理', () => {
+  assert.equal(formatSince(NOW + 5_000, NOW), '刚刚');
+});
+
+/* -------------------------- formatDurationText -------------------------- */
+
+test('formatDurationText：秒档（0 / 1s / 59s）', () => {
+  assert.equal(formatDurationText(0), '0秒');
+  assert.equal(formatDurationText(1_000), '1秒');
+  assert.equal(formatDurationText(59_000), '59秒');
+});
+
+test('formatDurationText：60s 边界与 61s 仍归 1分钟', () => {
+  assert.equal(formatDurationText(60_000), '1分钟');
+  assert.equal(formatDurationText(61_000), '1分钟');
+});
+
+test('formatDurationText：59 分钟（<1 小时上边界）', () => {
+  assert.equal(formatDurationText(59 * 60_000), '59分钟');
+});
+
+test('formatDurationText：恰好 60 分钟 → 1小时（不带「0分钟」）', () => {
+  assert.equal(formatDurationText(60 * 60_000), '1小时');
+  assert.equal(formatDurationText(2 * 3_600_000), '2小时');
+});
+
+test('formatDurationText：61 分钟 → 1小时1分钟', () => {
+  assert.equal(formatDurationText(61 * 60_000), '1小时1分钟');
+});
+
+test('formatDurationText：2 小时 25 分 → 2小时25分钟', () => {
+  assert.equal(formatDurationText(2 * 3_600_000 + 25 * 60_000), '2小时25分钟');
+});
+
+test('formatDurationText：59.5s 四舍五入到 60s；负时长钳到 0', () => {
+  assert.equal(formatDurationText(59_500), '1分钟');
+  assert.equal(formatDurationText(-5_000), '0秒');
+});
+
+/* -------------------------------- fmtNum -------------------------------- */
+
+test('fmtNum：整数原样（含整数值的浮点数）', () => {
+  assert.equal(fmtNum(80), '80');
+  assert.equal(fmtNum(100.0), '100');
+});
+
+test('fmtNum：一位小数原样', () => {
+  assert.equal(fmtNum(80.5), '80.5');
+});
+
+test('fmtNum：两位以上小数四舍五入到两位', () => {
+  assert.equal(fmtNum(1 / 3), '0.33');
+  assert.equal(fmtNum(80.125), '80.13'); // 恰好 .xx5 向上取整
+});
+
+/* ----------------------------- lastValueText ----------------------------- */
+
+test('lastValueText：duration 已完成 → 短时长文案', () => {
+  assert.equal(lastValueText(mkType('duration'), mkRecord({ ended_at: 45_000 })), '45秒');
+});
+
+test('lastValueText：duration 进行中（ended_at 为 NULL）→ 进行中', () => {
+  assert.equal(lastValueText(mkType('duration'), mkRecord({ ended_at: null })), '进行中');
+});
+
+test('lastValueText：volume 带单位（80.5 ml）、measure 整数（80 ml）', () => {
+  assert.equal(lastValueText(mkType('volume', 'ml'), mkRecord({ amount: 80.5, unit: 'ml' })), '80.5 ml');
+  assert.equal(lastValueText(mkType('measure', 'ml'), mkRecord({ amount: 80, unit: 'ml' })), '80 ml');
+});
+
+test('lastValueText：数值缺失 → 空串', () => {
+  assert.equal(lastValueText(mkType('volume', 'ml'), mkRecord({ amount: null, unit: 'ml' })), '');
+});
+
+test('lastValueText：count → N 次', () => {
+  assert.equal(lastValueText(mkType('count'), mkRecord({ count: 3 })), '3 次');
+});
+
+test('lastValueText：text 取 detail JSON 第一个键值；脏 JSON 按空处理', () => {
+  assert.equal(lastValueText(mkType('text'), mkRecord({ detail: '{"food_name":"米粉"}' })), '米粉');
+  assert.equal(lastValueText(mkType('text'), mkRecord({ detail: 'not-json' })), '');
+});
+
+test('lastValueText：没有上次记录 → 空串', () => {
+  assert.equal(lastValueText(mkType('duration'), null), '');
+});
+
+/* ------------------------------- statTexts ------------------------------- */
+
+test('statTexts：volume 数值口径 + 单位后缀', () => {
+  const summary = mkSummary({ todayAmount: 100.5, last24hAmount: 250 });
+  assert.deepEqual(statTexts(mkType('volume', 'ml'), summary), {
+    today: '今天 100.5 ml',
+    last24h: '最近24小时 250 ml',
+  });
+});
+
+test('statTexts：count 条数口径 + 「次」', () => {
+  const summary = mkSummary({ todayCount: 2, last24hCount: 5 });
+  assert.deepEqual(statTexts(mkType('count'), summary), {
+    today: '今天 2 次',
+    last24h: '最近24小时 5 次',
+  });
+});
+
+test('statTexts：摘要缺失（null）→ 双口径都显示 0', () => {
+  assert.deepEqual(statTexts(mkType('volume', 'ml'), null), {
+    today: '今天 0 ml',
+    last24h: '最近24小时 0 ml',
+  });
+  assert.deepEqual(statTexts(mkType('count'), null), {
+    today: '今天 0 次',
+    last24h: '最近24小时 0 次',
+  });
+});

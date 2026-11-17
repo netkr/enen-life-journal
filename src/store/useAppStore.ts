@@ -11,9 +11,12 @@ import {
   getBabyProfile,
   getOngoingRecord,
   getTypeSummaries,
+  insertRecord,
   listActivityTypes,
   saveBabyProfile,
+  updateRecord,
   type BabyProfile,
+  type NewRecordInput,
   type TypeSummary,
 } from '../db/queries.ts';
 import type { ActivityTypeRow, RecordRow } from '../db/types.ts';
@@ -35,10 +38,21 @@ export interface AppState {
   refresh: () => void;
   /** 写库保存宝宝档案，随后 refresh() */
   saveBaby: (profile: { name: string; gender: string | null; birthdayDate: string | null }) => void;
+  /** 插入一条记录（id 在 store 内生成）并 refresh()；供快捷录入弹窗保存用 */
+  addRecord: (rec: Omit<NewRecordInput, 'id'>) => void;
+  /** 结束当前进行中记录（endedAt = 当前毫秒）并 refresh()；无进行中记录时空操作 */
+  stopOngoing: () => void;
+  /** 一键开始计时：已有进行中记录时返回 false 且不写库；否则插入进行中记录并 refresh() */
+  startTiming: (typeId: string) => boolean;
 }
 
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+/** 新记录 id：时间戳 + 随机段（本地单机使用，无需引入 UUID 库） */
+function newRecordId(): string {
+  return `r-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 /** 从库读取首页所需的一屏数据（同步查询） */
@@ -81,5 +95,36 @@ export const useAppStore = create<AppState>()((set) => ({
   saveBaby: (profile) => {
     saveBabyProfile(profile);
     useAppStore.getState().refresh();
+  },
+
+  addRecord: (rec) => {
+    insertRecord({ ...rec, id: newRecordId() });
+    useAppStore.getState().refresh();
+  },
+
+  stopOngoing: () => {
+    const ongoing = useAppStore.getState().ongoing;
+    if (ongoing === null) return;
+    updateRecord(ongoing.id, { endedAt: Date.now() });
+    useAppStore.getState().refresh();
+  },
+
+  startTiming: (typeId) => {
+    // 同一时刻只允许一条未结束记录（PRD §6）；已有进行中时不写库，交由 UI 弹确认
+    if (useAppStore.getState().ongoing !== null) return false;
+    insertRecord({
+      id: newRecordId(),
+      typeId,
+      startedAt: Date.now(),
+      endedAt: null,
+      amount: null,
+      unit: null,
+      count: null,
+      side: null,
+      detail: null,
+      note: null,
+    });
+    useAppStore.getState().refresh();
+    return true;
   },
 }));

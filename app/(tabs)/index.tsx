@@ -1,18 +1,23 @@
 /**
- * 首页（M2b-1 阶段：只做宝宝头区 + 明确占位）。
+ * 首页（M2b-2）：宝宝头区 + 进行中计时条 + 活动卡片流。
  *
  * - 头区：hero 渐变（expo-linear-gradient）+ 头像占位（MaterialCommunityIcons
  *   baby-face-outline，圆形半透明白底）+ 昵称 + 精确年龄（ageTextFor，比较日=今天）。
- * - 未填档案时头区显示「点击设置宝宝档案」，点击跳档案页（整个头区都可点击，
+ *   未填档案时头区显示「点击设置宝宝档案」，点击跳档案页（整个头区都可点击，
  *   填过档案后点击即编辑）。
- * - 头区下方仅一行占位文字，不伪造任何未实现的功能入口（后续里程碑再做卡片流）。
+ * - 进行中计时条：仅有进行中记录时出现（OngoingBar，时长每秒实时刷新）。
+ * - 活动卡片流：listActivityTypes({ homeOnly: true }) 的每个类型一张卡
+ *   （ActivityCard：上次距今 + 今天/近24小时两个口径 + 快捷录入 + 一键计时）。
  */
 
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import { StyleSheet, Text, Pressable, View, useColorScheme } from 'react-native';
+import { useMemo } from 'react';
+import { LinearGradient } from 'expo-linear-gradient';
+import { ScrollView, StyleSheet, Text, Pressable, View, useColorScheme } from 'react-native';
 
+import { ActivityCard } from '../../src/components/ActivityCard.tsx';
+import { OngoingBar } from '../../src/components/OngoingBar.tsx';
 import { ageTextFor } from '../../src/logic/age.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { fontSize, fontWeight, getTokens, radius, spacing } from '../../src/theme/tokens.ts';
@@ -28,6 +33,10 @@ export default function HomeScreen() {
   const tokens = getTokens(useColorScheme());
   const baby = useAppStore((s) => s.baby);
   const storeError = useAppStore((s) => s.error);
+  const homeTypes = useAppStore((s) => s.homeTypes);
+  const summaries = useAppStore((s) => s.summaries);
+
+  const summaryById = useMemo(() => new Map(summaries.map((s) => [s.typeId, s])), [summaries]);
 
   // 生日在保存时已校验过；防御性捕获避免脏数据导致白屏（显示为无年龄行）
   let ageText: string | null = null;
@@ -40,7 +49,9 @@ export default function HomeScreen() {
   }
 
   return (
-    <View style={[styles.container, { backgroundColor: tokens.bg }]}>
+    <ScrollView
+      style={[styles.container, { backgroundColor: tokens.bg }]}
+      contentContainerStyle={styles.content}>
       <Pressable testID="home-hero" onPress={() => router.push('/profile')}>
         <LinearGradient
           colors={[tokens.hero.gradStart, tokens.hero.gradEnd]}
@@ -81,16 +92,24 @@ export default function HomeScreen() {
         <Text style={[styles.error, { color: tokens.primary }]}>数据加载失败：{storeError}</Text>
       )}
 
-      <Text testID="home-placeholder" style={[styles.placeholder, { color: tokens.textSecondary }]}>
-        首页内容建设中
-      </Text>
-    </View>
+      {/* 进行中计时条：仅有进行中记录时渲染，位置在头区下方、卡片流上方 */}
+      <OngoingBar />
+
+      <View style={styles.cards}>
+        {homeTypes.map((t) => (
+          <ActivityCard key={t.id} type={t} summary={summaryById.get(t.id) ?? null} />
+        ))}
+      </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  content: {
+    paddingBottom: spacing.xxl,
   },
   hero: {
     // 顶部留白避开状态栏（edge-to-edge 下渐变延伸到屏幕顶端）
@@ -126,8 +145,9 @@ const styles = StyleSheet.create({
     fontSize: fontSize.md,
     padding: spacing.lg,
   },
-  placeholder: {
-    fontSize: fontSize.md,
-    padding: spacing.lg,
+  cards: {
+    marginTop: spacing.lg,
+    paddingHorizontal: spacing.lg,
+    gap: spacing.sm,
   },
 });

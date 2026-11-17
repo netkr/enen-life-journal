@@ -467,7 +467,7 @@ activity_type(id TEXT PK,                    -- 稳定标识，如 'breastfeed'
 
 record(id TEXT PK, type_id TEXT,
        started_at INT,                       -- epoch ms（UTC，渲染时转本地）
-       ended_at INT NULL,                    -- 有 duration 语义时才有
+       ended_at INT NULL,                    -- 非空 = 已完成；NULL = 进行中（见下方约定）
        amount REAL NULL, unit TEXT NULL,     -- 数值与单位分列（修缺陷 1）
        count INT NULL,                       -- 次数独立列（修缺陷 2/3）
        side TEXT NULL,                       -- 'left'|'right'|'both'
@@ -489,6 +489,7 @@ schema_version → PRAGMA user_version
 **两处实现约定（已落地）**：
 - `activity_type.show_on_home`：首页默认展示哪些活动卡片（1 = 显示）。预置的 23 项里有 **12 项**为 1，见 §4.2「首页默认展示分组」。
 - `activity_type.input_schema`：**JSON 数组字符串**，元素是该类型额外的 `detail` 键名，数组顺序即表单顺序；无额外字段时为 `NULL`。例：`stool` → `["amountRatio","consistency","color"]`，`temperature` → `["method"]`。
+- `record.ended_at` 的语义：**NULL 唯一地表示「进行中」**。因此非时长类型（`volume` / `count` / `measure` / `text`）在插入时把 `ended_at` 设为**与 `started_at` 相等**（瞬时事件，时长 0），而不是留 NULL。原因：`getOngoingRecord()` 以 `ended_at IS NULL` 判定进行中，若非时长记录留 NULL，它们会被误判为进行中，首页会冒出假的计时条（M2b-2 实测踩到过）。
 
 **字段设计直接对着对标产品导出的缺陷来**（见表 §4.10）：`amount`/`unit` 分列、`count` 独立成列、语义字段进 `detail` JSON —— 这样 CSV 导出映射是 1:1，不用再做"从备注里猜"的反向解析。
 
@@ -706,6 +707,28 @@ schema_version → PRAGMA user_version
 | 独立复核 | ✅ 主 agent 手算 15 组边界值 + 自洽性检查全部一致；含**外部权威**用例：生日 `2025-04-25` 在 `2026-11-17` 应显示 `1岁6个月零23天`（与对标产品截图逐字一致） |
 
 **M1 期间发现并修正的一个真 bug**：年龄文案漏了「零」（曾输出 `1岁6个月23天`）。根因是**本文档 §4.1 的规范写错了**，实现与测试都忠实照做了错误规范，导致 46 个用例全绿而结果不对 —— 修正方式是**拿对标产品的真实显示字符串做外部对账**，而不是拿自己写的期望值对账。
+
+### 每个里程碑的固定验收检查清单
+
+**结论：任何一个检查"全过"都不能替代另一个。** 本项目实测证明过——M2a 阶段 `npx expo-doctor` 报 21/21 通过、冒烟测试 PASS，但 `npm ls` 仍报 `react-native-worklets` 为 `invalid`（npm 把 reanimated 解析到了 SDK 未认定的 4.7.2）。三个检查覆盖三个不同的面，缺一不可。
+
+| # | 检查 | 命令 | 覆盖的面 |
+|---|---|---|---|
+| 1 | 类型检查 | `npx tsc --noEmit` | 类型正确性 |
+| 2 | 行为测试 | `npm test` | 纯逻辑与数据层的行为 |
+| 3 | 依赖健康（SDK） | `npx expo-doctor` | 顶层依赖与 SDK 认定版本是否对齐 |
+| 4 | **依赖健康（整棵树）** | `npm ls` | **传递依赖的 peer 冲突**（`expo-doctor` 不查这一层） |
+| 5 | 构建 | `./scripts/build-android.sh` | 能否产出可安装 APK |
+| 6 | 运行时冒烟 | `./scripts/smoke-android.sh` | 装、启、渲染、日志无崩溃 |
+| 7 | 发布物验证 | `aapt2 dump badging` + `apksigner verify --print-certs` | APK 里**实际**装了什么权限、由谁签名 |
+| 8 | 真机截图目检 | 看 `smoke-out/` 里的截图 | 界面确实渲染出来了（不是白屏/错位） |
+
+补充要求：
+
+- **独立复核原则**：执行者自述的"通过"不算通过。关键结论（权限清单、签名、条数、版本）必须由**另一方用另一套方法**复算。本项目已有两次靠此发现真问题：① 年龄文案漏「零」（测试全绿但结果错）② `keyPassword` 取值错（会让签名失败且极易误判为"密钥坏了"）。
+- **对可核实的事实先自己数一遍**：版本号、行数、条目数这类，写进指令前先跑命令确认，不要凭记忆或从别处照抄。
+- **检查脚本自身也要被检验**：给检查加一个"必然成立的对照"（例如搜口令时同时搜一个必然存在的词，证明扫描真的读到了内容）。本项目已三次出现"检查脚本有 bug 导致假结论"（BSD `awk` 不支持 `\b`、heredoc 未加引号被撇号破坏、正则重复拼 `#`）。**报 FAIL 时先怀疑检查本身。**
+- **外部权威优先于自定的期望值**：拿真实参考输出对账，而不是只拿自己写的期望值对账（「零」那个 bug 的成因就是测试的期望值也来自错误的规范）。
 
 ---
 

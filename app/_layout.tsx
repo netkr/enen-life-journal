@@ -82,7 +82,10 @@ export default function RootLayout() {
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bg }}>
       <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: tokens.bg } }} />
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: tokens.bg } }}>
+        {/* 快捷录入弹窗（M2b-2）：按 metricKind 渲染字段的模态表单 */}
+        <Stack.Screen name="record/[typeId]" options={{ presentation: 'modal' }} />
+      </Stack>
       {coveringForOnboarding && (
         <View
           testID="root-loading"
