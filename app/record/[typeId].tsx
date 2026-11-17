@@ -6,8 +6,11 @@
  * - record.detail 的额外字段由该类型 input_schema（JSON 数组字符串）决定：
  *   已知键渲染胶囊选项，其余键渲染文本输入；inputSchema 为 null / 脏数据时
  *   parseInputSchema 返回 []，表单退化为基础字段 + 备注，不崩；
- * - 保存：store.addRecord（写库 + 刷新 store）→ 返回首页；数值非法（非数字 /
+ * - 保存：store.addRecord（写库 + 刷新 store）→ 返回上一页；数值非法（非数字 /
  *   负数 / count 非整数）显示 record-error 且不写库。
+ * - 编辑模式（M2c）：URL 带 recordId 查询参数即编辑已有记录——预填现有值
+ *   （数值 / 时间 / detail / 备注），保存走 updateRecord（updated_at 随之刷新），
+ *   标题与按钮文案区分（「编辑XX」/「保存修改」），并提供删除按钮（软删 + 撤销）。
  */
 
 import { router, useLocalSearchParams } from 'expo-router';
@@ -24,8 +27,9 @@ import {
 
 import { DetailField } from '../../src/components/RecordFormFields.tsx';
 import { detailLabel, parseInputSchema } from '../../src/components/recordSchema.ts';
-import { getActivityType } from '../../src/db/queries.ts';
-import type { ActivityTypeRow } from '../../src/db/types.ts';
+import { getActivityType, getRecordById, updateRecord } from '../../src/db/queries.ts';
+import type { ActivityTypeRow, RecordRow } from '../../src/db/types.ts';
+import { fmtNum } from '../../src/logic/format.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { fontSize, fontWeight, getTokens, radius, spacing } from '../../src/theme/tokens.ts';
 
@@ -53,9 +57,13 @@ function pad2(n: number): string {
 export default function RecordModal() {
   const tokens = getTokens(useColorScheme());
   const addRecord = useAppStore((s) => s.addRecord);
+  const deleteRecord = useAppStore((s) => s.deleteRecord);
 
-  const params = useLocalSearchParams<{ typeId?: string | string[] }>();
+  const params = useLocalSearchParams<{ typeId?: string | string[]; recordId?: string | string[] }>();
   const typeId = Array.isArray(params.typeId) ? params.typeId[0] : params.typeId;
+  const recordId = Array.isArray(params.recordId) ? params.recordId[0] : params.recordId;
+  // 带 recordId 查询参数即编辑模式
+  const isEdit = recordId !== undefined;
 
   // 路由参数在弹窗生命周期内不变；DB 初始化已由根布局保证，这里同步读一次
   const [type] = useState<ActivityTypeRow | null>(() => {
@@ -67,17 +75,51 @@ export default function RecordModal() {
     }
   });
 
+  // 编辑模式：读待编辑记录（已软删 / 不存在时为 null，下方按错误处理）
+  const [existing] = useState<RecordRow | null>(() => {
+    if (recordId === undefined) return null;
+    try {
+      return getRecordById(recordId);
+    } catch {
+      return null;
+    }
+  });
+
   const detailKeys = useMemo(
     () => (type === null ? [] : parseInputSchema(type.input_schema)),
     [type],
   );
 
-  const [startOffsetMin, setStartOffsetMin] = useState(0);
-  const [endText, setEndText] = useState('');
-  const [amountText, setAmountText] = useState('');
-  const [countText, setCountText] = useState('1');
-  const [detail, setDetail] = useState<Record<string, string>>({});
-  const [note, setNote] = useState('');
+  // 预填（编辑模式）：开始时间以「距现在的分钟数」表达（新增模式 offset=0 行为不变）
+  const [startOffsetMin, setStartOffsetMin] = useState(() =>
+    existing === null ? 0 : Math.max(0, Math.round((Date.now() - existing.started_at) / 60_000)),
+  );
+  const [endText, setEndText] = useState(() => {
+    if (existing === null || existing.ended_at === null) return '';
+    const d = new Date(existing.ended_at);
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  });
+  const [amountText, setAmountText] = useState(() =>
+    existing === null || existing.amount === null ? '' : fmtNum(existing.amount),
+  );
+  const [countText, setCountText] = useState(() =>
+    existing === null || existing.count === null ? '1' : fmtNum(existing.count),
+  );
+  const [detail, setDetail] = useState<Record<string, string>>(() => {
+    if (existing === null || existing.detail === null) return {};
+    try {
+      const parsed: unknown = JSON.parse(existing.detail);
+      if (parsed === null || typeof parsed !== 'object') return {};
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof v === 'string') out[k] = v;
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  });
+  const [note, setNote] = useState(() => existing?.note ?? '');
   const [error, setError] = useState<string | null>(null);
 
   const onCancel = () => {
@@ -85,12 +127,15 @@ export default function RecordModal() {
     else router.replace('/');
   };
 
-  // 类型不存在（脏路由参数等）：显示错误 + 关闭入口，不渲染表单
-  if (type === null) {
+  // 类型不存在（脏路由参数等）：显示错误 + 关闭入口，不渲染表单；
+  // 编辑模式同理：待编辑记录不存在或已删除时不渲染表单
+  if (type === null || (isEdit && existing === null)) {
     return (
       <View style={[styles.container, { backgroundColor: tokens.bg }]}>
-        <Text testID="record-error" style={[styles.error, { color: tokens.primary }]}>
-          未找到该活动类型
+        <Text
+          testID="record-error"
+          style={[styles.error, { color: tokens.primary }]}>
+          {type === null ? '未找到该活动类型' : '记录不存在或已删除'}
         </Text>
         <Pressable testID="record-cancel" onPress={() => router.replace('/')} style={styles.cancelLink}>
           <Text style={[styles.cancelText, { color: tokens.textSecondary }]}>关闭</Text>
@@ -104,19 +149,28 @@ export default function RecordModal() {
   const startHHMM = `${pad2(startDate.getHours())}:${pad2(startDate.getMinutes())}`;
   const amountUnit = metricKind === 'volume' ? (type.unit ?? 'ml') : type.unit;
 
+  const onDelete = () => {
+    if (recordId === undefined) return;
+    // 软删（is_deleted=1，绝不 DELETE）+ 开启 5 秒撤销窗口 → 返回时间轴
+    deleteRecord(recordId);
+    if (router.canDismiss()) router.back();
+    else router.replace('/');
+  };
+
   const onSave = () => {
     setError(null);
     const now = Date.now();
-    let startedAt = now;
+    // 新增模式 startOffsetMin=0 → startedAt=now（与原行为一致）；
+    // 编辑模式 offset 预填为距原开始时间的分钟数 → startedAt ≈ 原开始时间
+    const startedAt = now - startOffsetMin * 60_000;
     // 非时长记录是瞬时事件：ended_at = started_at，
     // 绝不能留 null（getOngoingRecord 以 ended_at IS NULL 定义「进行中」）
-    let endedAt: number | null = now;
+    let endedAt: number | null = startedAt;
     let amount: number | null = null;
     let count: number | null = null;
     let unit: string | null = null;
 
     if (metricKind === 'duration') {
-      startedAt = now - startOffsetMin * 60_000;
       endedAt = null; // 留空 = 进行中
       if (endText.trim() !== '') {
         endedAt = hhmmToMs(startedAt, endText);
@@ -154,18 +208,26 @@ export default function RecordModal() {
     }
     const hasDetail = Object.keys(detailObj).length > 0;
 
+    const payload = {
+      typeId: type.id,
+      startedAt,
+      endedAt,
+      amount,
+      unit,
+      count,
+      side: existing?.side ?? null,
+      detail: hasDetail ? JSON.stringify(detailObj) : null,
+      note: note.trim() === '' ? null : note.trim(),
+    };
+
     try {
-      addRecord({
-        typeId: type.id,
-        startedAt,
-        endedAt,
-        amount,
-        unit,
-        count,
-        side: null,
-        detail: hasDetail ? JSON.stringify(detailObj) : null,
-        note: note.trim() === '' ? null : note.trim(),
-      });
+      if (isEdit && recordId !== undefined) {
+        // 编辑：走 updateRecord（updated_at 由查询层刷新），不走 insert
+        updateRecord(recordId, payload);
+        useAppStore.getState().refresh();
+      } else {
+        addRecord(payload);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       return;
@@ -178,7 +240,7 @@ export default function RecordModal() {
     <View style={[styles.container, { backgroundColor: tokens.bg }]}>
       <View style={styles.header}>
         <Text testID="record-title" style={[styles.title, { color: tokens.textPrimary }]}>
-          {type.name}
+          {isEdit ? `编辑${type.name}` : type.name}
         </Text>
         <Pressable testID="record-cancel" onPress={onCancel} hitSlop={8}>
           <Text style={[styles.cancelText, { color: tokens.textSecondary }]}>取消</Text>
@@ -295,8 +357,19 @@ export default function RecordModal() {
             testID="record-save"
             onPress={onSave}
             style={[styles.saveBtn, { backgroundColor: tokens.primary }]}>
-            <Text style={[styles.saveText, { color: tokens.onPrimary }]}>保存</Text>
+            <Text style={[styles.saveText, { color: tokens.onPrimary }]}>
+              {isEdit ? '保存修改' : '保存'}
+            </Text>
           </Pressable>
+
+          {/* 删除（仅编辑模式）：放在表单尾部而非头部——模态页顶部被系统状态栏
+              覆盖（edge-to-edge），头部按钮的坐标点击到不了应用；表单尾部在
+              状态栏之下，与 record-save 同一可靠区域 */}
+          {isEdit && (
+            <Pressable testID="record-delete" onPress={onDelete} style={styles.deleteBtn}>
+              <Text style={[styles.deleteText, { color: tokens.primary }]}>删除这条记录</Text>
+            </Pressable>
+          )}
         </View>
       </ScrollView>
     </View>
@@ -326,6 +399,15 @@ const styles = StyleSheet.create({
   cancelLink: {
     padding: spacing.md,
     alignItems: 'center',
+  },
+  deleteBtn: {
+    marginTop: spacing.sm,
+    alignItems: 'center',
+    paddingVertical: spacing.sm,
+  },
+  deleteText: {
+    fontSize: fontSize.md,
+    fontWeight: fontWeight.semibold,
   },
   scroll: {
     flex: 1,

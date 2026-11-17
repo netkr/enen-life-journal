@@ -13,13 +13,24 @@ import {
   getTypeSummaries,
   insertRecord,
   listActivityTypes,
+  listRecordsBetween,
+  restoreRecord,
   saveBabyProfile,
+  softDeleteRecord,
   updateRecord,
   type BabyProfile,
   type NewRecordInput,
   type TypeSummary,
 } from '../db/queries.ts';
 import type { ActivityTypeRow, RecordRow } from '../db/types.ts';
+
+/** 时间轴单日分组（M2c） */
+export interface TimelineDay {
+  /** 本地自然日，格式 YYYY-MM-DD（宝宝年龄按此日计算） */
+  dateKey: string;
+  /** 该日记录，started_at 倒序 */
+  records: RecordRow[];
+}
 
 /** 首页所需的数据快照 */
 export interface AppState {
@@ -44,10 +55,42 @@ export interface AppState {
   stopOngoing: () => void;
   /** 一键开始计时：已有进行中记录时返回 false 且不写库；否则插入进行中记录并 refresh() */
   startTiming: (typeId: string) => boolean;
+  /** 时间轴：全部未软删类型（含未启用，供名称/图标），按 sort_order 升序 */
+  timelineTypes: ActivityTypeRow[];
+  /** 时间轴：按本地自然日倒序分组（只含有记录的日期） */
+  timelineDays: TimelineDay[];
+  /** 最近一次软删的记录 id（撤销窗口内可撤销），窗口外 / 无删除时为 null */
+  undoId: string | null;
+  /** 从库重读时间轴数据（进入时间轴页、删除、撤销后调用；不做缓存） */
+  loadTimeline: () => void;
+  /** 软删一条记录（绝不 DELETE）并开启 5 秒撤销窗口，随后刷新时间轴与首页 */
+  deleteRecord: (id: string) => void;
+  /** 撤销最近一次软删（is_deleted 置回 0）并刷新；撤销后提示条立即消失 */
+  undoDelete: () => void;
 }
 
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+/** 撤销窗口：删除后 5 秒内可撤销（PRD §4.4） */
+const UNDO_WINDOW_MS = 5000;
+
+/** 撤销倒计时（模块级：定时器不属于渲染状态，不放进 store state） */
+let undoTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearUndoTimer(): void {
+  if (undoTimer !== null) {
+    clearTimeout(undoTimer);
+    undoTimer = null;
+  }
+}
+
+/** 本地时区日期键 YYYY-MM-DD（时间轴按本地自然日分组） */
+function localDateKey(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 /** 新记录 id：时间戳 + 随机段（本地单机使用，无需引入 UUID 库） */
@@ -73,6 +116,9 @@ export const useAppStore = create<AppState>()((set) => ({
   homeTypes: [],
   summaries: [],
   ongoing: null,
+  timelineTypes: [],
+  timelineDays: [],
+  undoId: null,
   error: null,
 
   init: () => {
@@ -126,5 +172,58 @@ export const useAppStore = create<AppState>()((set) => ({
     });
     useAppStore.getState().refresh();
     return true;
+  },
+
+  loadTimeline: () => {
+    try {
+      // 名称/图标取自全部未软删类型（含未启用：时间轴要能显示历史记录的类型名）
+      const timelineTypes = listActivityTypes({ enabledOnly: false });
+      const records = listRecordsBetween(0, Number.MAX_SAFE_INTEGER);
+      // SQL 已按 started_at 倒序：顺序遍历即得到「日期倒序、日内倒序」的分组
+      const timelineDays: TimelineDay[] = [];
+      let current: TimelineDay | null = null;
+      for (const r of records) {
+        const dateKey = localDateKey(r.started_at);
+        if (current === null || current.dateKey !== dateKey) {
+          current = { dateKey, records: [r] };
+          timelineDays.push(current);
+        } else {
+          current.records.push(r);
+        }
+      }
+      set({ timelineTypes, timelineDays, error: null });
+    } catch (e) {
+      set({ error: errorMessage(e) });
+    }
+  },
+
+  deleteRecord: (id) => {
+    try {
+      softDeleteRecord(id);
+      clearUndoTimer();
+      undoTimer = setTimeout(() => {
+        undoTimer = null;
+        useAppStore.setState({ undoId: null });
+      }, UNDO_WINDOW_MS);
+      set({ undoId: id });
+      useAppStore.getState().loadTimeline();
+      useAppStore.getState().refresh();
+    } catch (e) {
+      set({ error: errorMessage(e) });
+    }
+  },
+
+  undoDelete: () => {
+    const id = useAppStore.getState().undoId;
+    if (id === null) return;
+    clearUndoTimer();
+    try {
+      restoreRecord(id);
+      set({ undoId: null });
+      useAppStore.getState().loadTimeline();
+      useAppStore.getState().refresh();
+    } catch (e) {
+      set({ error: errorMessage(e) });
+    }
   },
 }));

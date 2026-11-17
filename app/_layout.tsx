@@ -85,6 +85,8 @@ export default function RootLayout() {
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: tokens.bg } }}>
         {/* 快捷录入弹窗（M2b-2）：按 metricKind 渲染字段的模态表单 */}
         <Stack.Screen name="record/[typeId]" options={{ presentation: 'modal' }} />
+        {/* 时间轴（M2c）：按本地自然日倒序的全部记录，headerShown 与全局一致 */}
+        <Stack.Screen name="timeline" options={{ headerShown: false }} />
       </Stack>
       {coveringForOnboarding && (
         <View

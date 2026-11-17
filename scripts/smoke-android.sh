@@ -221,6 +221,24 @@ center_of() {
   echo "$(( (bx1 + bx2) / 2 )) $(( (by1 + by2) / 2 ))"
 }
 
+# center "x y" of the first node whose resource-id matches regex $1 in the
+# CURRENT $ui_xml, but ONLY when its bounds sit fully inside the measured
+# screen: off-screen nodes still appear in dumps with out-of-viewport bounds
+# (RN ScrollView renders children beyond the viewport), and tapping those
+# coordinates would miss. Prints nothing when missing/off-screen.
+visible_center_match() {
+  local node bounds
+  node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E "resource-id=\"$1\"" | head -1)"
+  if [ -z "$node" ]; then return 1; fi
+  bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$node")"
+  if [ -z "$bounds" ]; then return 1; fi
+  read -r vx1 vy1 vx2 vy2 <<<"$bounds"
+  if [ "$vy1" -lt 0 ] || [ "$vy2" -gt "$screen_h" ] || [ "$vx1" -lt 0 ] || [ "$vx2" -gt "$screen_w" ]; then
+    return 1
+  fi
+  echo "$(( (vx1 + vx2) / 2 )) $(( (vy1 + vy2) / 2 ))"
+}
+
 # tap the center of a testID's node in the CURRENT $ui_xml (bounds-parsed)
 tap_testid() {
   local coords tap_x tap_y
@@ -239,6 +257,17 @@ has_testid() {
 text_of_testid() {
   local node
   node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep "resource-id=\"$1\"" | head -1)"
+  sed -E -n 's/.* text="([^"]*)".*/\1/p' <<<"$node"
+}
+
+# text of a testID's node with newlines flattened to spaces first: a multi-line
+# Text node (e.g. the timeline day-summary joins per-type lines with \n) would
+# otherwise truncate the line-based extraction at its first newline. Works
+# whether uiautomator writes the newline literally or as a character reference.
+text_of_testid_flat() {
+  local flat node
+  flat="$(printf '%s' "$ui_xml" | tr '\n' ' ')"
+  node="$(printf '%s\n' "$flat" | sed 's/></>\n</g' | grep "resource-id=\"$1\"" | head -1)"
   sed -E -n 's/.* text="([^"]*)".*/\1/p' <<<"$node"
 }
 
@@ -861,6 +890,282 @@ if ! [[ "$hero_width" =~ ^[0-9]+$ ]] || [ "$hero_width" -le 0 ]; then
 fi
 echo "      home-hero width: ${hero_width}px (bounds: $hero_bounds) OK"
 
+# --- [11b/13] timeline (M2c): entry -> today's day-card -> summary -> expand -> edit -> delete/undo ---
+# The link sits BELOW the 12-card stream and may be off-screen (RN ScrollView
+# keeps off-screen children in the dump with out-of-viewport bounds), so scroll
+# down until it is VISIBLE; every tap coordinate is dump-parsed, swipes use
+# proportions of the measured screen size. The timeline page has no persistent
+# animation, so plain dumps work here (the [10] exception does not apply).
+echo "[11b/13] timeline: home-timeline-link -> /timeline ..."
+case "${before_num:-}" in
+  ''|*[!0-9]*) before_num=0 ;;
+esac
+# State-aware totals for today's formula summary (ml): [9] inserted a 100 ml
+# record; editing it to 150 ml shifts the total by +50.
+formula_total_before=$((before_num + 100))
+formula_total_after=$((before_num + 150))
+
+link_coords=""
+link_seen=0
+for attempt in 1 2 3 4 5; do
+  if link_coords="$(visible_center_match 'home-timeline-link')"; then
+    link_seen=1
+    break
+  fi
+  sw_x=$((screen_w / 2))
+  sw_from=$(( (screen_h * 3) / 4 ))
+  sw_to=$((screen_h / 4))
+  echo "      home-timeline-link not visible yet (attempt $attempt), swiping up ($sw_x, $sw_from) -> ($sw_x, $sw_to) ..."
+  "$adb_bin" -s "$serial" shell input swipe "$sw_x" "$sw_from" "$sw_x" "$sw_to" 500
+  sleep 1
+  if ! fresh_dump; then
+    exit 1
+  fi
+done
+if [ "$link_seen" -ne 1 ]; then
+  echo "FAIL: home-timeline-link not visible after 5 scroll attempts" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+read -r link_x link_y <<<"$link_coords"
+echo "      tapping home-timeline-link at ($link_x, $link_y) ..."
+"$adb_bin" -s "$serial" shell input tap "$link_x" "$link_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" timeline-screen; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      timeline-screen present: OK"
+
+# Today's date as the APP sees it: the device's timezone drives local-day
+# grouping, so derive the YYYY-MM-DD key from the device tz (never hardcoded).
+today_ymd="$(TZ="$device_tz" date '+%Y-%m-%d')"
+if ! assert_testid_exists "$ui_xml" "day-card-$today_ymd"; then
+  echo "FAIL: no day-card for device-local today ($today_ymd)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      day-card-$today_ymd present: OK"
+
+# The quick-recorded 100 ml formula must appear in today's per-type summary
+# (multi-line Text -> flattened-text assert; "contains" semantics per spec).
+summary_text="$(text_of_testid_flat "day-summary-$today_ymd")"
+if [ -z "$summary_text" ] || ! grep -qF -- "$formula_total_before" <<<"$summary_text"; then
+  echo "FAIL: day-summary-$today_ymd text '$summary_text' does not contain $formula_total_before" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      day-summary-$today_ymd contains $formula_total_before: OK ('${summary_text:0:80}')"
+
+# Expand today's details: the date row + summary row are one Pressable.
+head_coords="$(center_of "$ui_xml" "day-head-$today_ymd")" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r head_x head_y <<<"$head_coords"
+echo "      tapping day-head at ($head_x, $head_y) ..."
+"$adb_bin" -s "$serial" shell input tap "$head_x" "$head_y"
+sleep 1
+if ! fresh_dump; then
+  exit 1
+fi
+rec_count="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -oE 'resource-id="rec-[a-z0-9-]+"' | sort -u | grep -c . || true)"
+if [ "$rec_count" -lt 1 ]; then
+  echo "FAIL: no rec-<recordId> entries after expanding today's day-card" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      expanded: $rec_count rec- entries visible: OK"
+
+# Visual evidence: timeline day-summary card with expanded details.
+shot_timeline="$OUT_DIR/timeline-card-$(date +%Y%m%d-%H%M%S).png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-timeline.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-timeline.png "$shot_timeline" >/dev/null
+echo "      timeline day-card evidence: $shot_timeline"
+
+# Tap the formula record's row (the node carries BOTH the rec-<id> testID and
+# the row text; matching by text keeps this state-aware on a reused device
+# where several formula records may exist). Its amount = whatever the row
+# shows; on the fresh path that is exactly the 100 ml from [9].
+rec_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' |
+  grep -E 'resource-id="rec-[a-z0-9-]+"' | grep -F '配方奶' | head -1)"
+if [ -z "$rec_node" ]; then
+  echo "FAIL: no rec- row with 配方奶 found in today's details" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+rec_id="$(sed -E -n 's/.*resource-id="(rec-[a-z0-9-]+)".*/\1/p' <<<"$rec_node")"
+rec_text="$(sed -E -n 's/.* text="([^"]*)".*/\1/p' <<<"$rec_node")"
+rec_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$rec_node")"
+if [ -z "$rec_id" ] || [ -z "$rec_bounds" ]; then
+  echo "FAIL: formula rec node lacks id/bounds: $rec_node" >&2
+  exit 1
+fi
+read -r rx1 ry1 rx2 ry2 <<<"$rec_bounds"
+rec_x=$(( (rx1 + rx2) / 2 ))
+rec_y=$(( (ry1 + ry2) / 2 ))
+echo "      tapping $rec_id ('$rec_text') at ($rec_x, $rec_y) ..."
+"$adb_bin" -s "$serial" shell input tap "$rec_x" "$rec_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" record-form; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+# Prefill proof: the amount field must already carry the record's value.
+rec_num="$(sed -E -n 's/.*配方奶 ([0-9]+) ml.*/\1/p' <<<"$rec_text")"
+if [ -z "$rec_num" ]; then
+  echo "FAIL: cannot parse the formula amount from the row text '$rec_text'" >&2
+  exit 1
+fi
+if ! assert_testid_text "$ui_xml" field-amount "$rec_num"; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      edit form prefilled (field-amount contains $rec_num): OK"
+
+# Change the value to 150: select-all-free clearing via MOVE_END + DEL x5
+# (the field holds at most 3 digits here), then type the new value.
+tap_testid field-amount
+sleep 1
+"$adb_bin" -s "$serial" shell input keyevent 123 # KEYCODE_MOVE_END
+for _ in 1 2 3 4 5; do
+  "$adb_bin" -s "$serial" shell input keyevent 67 # KEYCODE_DEL (backspace)
+done
+sleep 1
+"$adb_bin" -s "$serial" shell input text 150
+sleep 1
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_text "$ui_xml" field-amount 150; then
+  echo "FAIL: field-amount does not contain 150 after clearing + retyping" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      field-amount now contains 150: OK"
+
+# Hide the IME exactly like [9] (a lingering IME would swallow the save tap).
+"$adb_bin" -s "$serial" shell input keyevent 4
+ime_closed=0
+for attempt in 1 2 3; do
+  sleep 2
+  shown="$("$adb_bin" -s "$serial" shell dumpsys input_method 2>/dev/null | grep -c 'mInputShown=true' || true)"
+  if [ "$shown" = "0" ]; then
+    ime_closed=1
+    break
+  fi
+  echo "      IME still shown (attempt $attempt), sending BACK again..."
+  "$adb_bin" -s "$serial" shell input keyevent 4
+done
+if [ "$ime_closed" -ne 1 ]; then
+  echo "FAIL: soft IME still shown after BACK x3 (it would cover the save button)" >&2
+  exit 1
+fi
+echo "      IME hidden: OK"
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" record-form; then
+  echo "FAIL: record-form gone after hiding the IME (modal dismissed unexpectedly?)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+tap_testid record-save
+sleep 3
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_absent "$ui_xml" record-form; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" timeline-screen; then
+  echo "FAIL: saving the edit did not return to the timeline" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+summary_text="$(text_of_testid_flat "day-summary-$today_ymd")"
+if [ -z "$summary_text" ] || ! grep -qF -- "$formula_total_after" <<<"$summary_text"; then
+  echo "FAIL: day-summary-$today_ymd '$summary_text' does not contain $formula_total_after after the edit" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+# Negative check only where it cannot collide with the expected value: on the
+# fresh path the old total is exactly 100 and the new one 150.
+if [ "$onboarding_ran" -eq 1 ] && grep -qF -- "$formula_total_before" <<<"$summary_text"; then
+  echo "FAIL: day-summary-$today_ymd '$summary_text' still contains $formula_total_before after the edit" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      back on timeline; day-summary contains $formula_total_after (no longer $formula_total_before on fresh path): OK"
+
+# --- delete -> undo-bar -> undo (soft delete + 5s undo window) ---
+# The details may still be expanded (the timeline stays mounted under the
+# modal); re-expand defensively if the rec- rows are gone.
+if ! printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -qE 'resource-id="rec-[a-z0-9-]+"'; then
+  head_coords="$(center_of "$ui_xml" "day-head-$today_ymd")" || { dump_fail_summary "$ui_xml"; exit 1; }
+  read -r head_x head_y <<<"$head_coords"
+  echo "      details collapsed, re-tapping day-head at ($head_x, $head_y) ..."
+  "$adb_bin" -s "$serial" shell input tap "$head_x" "$head_y"
+  sleep 1
+  if ! fresh_dump; then
+    exit 1
+  fi
+fi
+rec_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' |
+  grep -E 'resource-id="rec-[a-z0-9-]+"' | grep -F '配方奶' | head -1)"
+if [ -z "$rec_node" ]; then
+  echo "FAIL: no rec- row with 配方奶 found before the delete step" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+rec_id="$(sed -E -n 's/.*resource-id="(rec-[a-z0-9-]+)".*/\1/p' <<<"$rec_node")"
+rec_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$rec_node")"
+read -r rx1 ry1 rx2 ry2 <<<"$rec_bounds"
+rec_x=$(( (rx1 + rx2) / 2 ))
+rec_y=$(( (ry1 + ry2) / 2 ))
+echo "      tapping $rec_id at ($rec_x, $rec_y) to re-open the editor ..."
+"$adb_bin" -s "$serial" shell input tap "$rec_x" "$rec_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" record-form; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+tap_testid record-delete
+# NO sleep: the undo bar auto-dismisses 5s after the delete — the dump must
+# land inside that window (uiautomator waits for idle on its own).
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" undo-bar; then
+  echo "FAIL: undo-bar did not appear after record-delete" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      undo-bar appeared after delete: OK"
+tap_testid undo-button
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_absent "$ui_xml" undo-bar; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+summary_text="$(text_of_testid_flat "day-summary-$today_ymd")"
+if [ -z "$summary_text" ] || ! grep -qF -- "$formula_total_after" <<<"$summary_text"; then
+  echo "FAIL: day-summary-$today_ymd '$summary_text' does not contain $formula_total_after after undo (record not restored?)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      undo-bar gone and the record is back (summary contains $formula_total_after): OK"
+
 # --- [12/13] crash / ANR check in logcat (snapshot before exit) ---
 # Pattern is intentionally narrower than 'FATAL|AndroidRuntime|ANR|Force finishing':
 #  - our own adb shell tools (uiautomator/am/dumpsys) emit benign D/I 'AndroidRuntime'
@@ -887,4 +1192,4 @@ if [ -n "$fail_reason" ]; then
   exit 1
 fi
 
-echo "PASS: install/launch/onboarding-or-state-aware/hero+age/12-cards-via-union/quick-record/timer OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, logcat clean, screenshot: $shot"
+echo "PASS: install/launch/onboarding-or-state-aware/hero+age/12-cards-via-union/quick-record/timer/timeline OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, logcat clean, screenshots: $shot_timeline / $shot"

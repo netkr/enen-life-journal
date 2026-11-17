@@ -255,6 +255,35 @@ export function softDeleteRecord(id: string): void {
   ]);
 }
 
+/** 撤销软删：UPDATE ... SET is_deleted = 0（时间轴撤销条用；同样绝不 DELETE） */
+export function restoreRecord(id: string): void {
+  getDb().runSync('UPDATE record SET is_deleted = 0, updated_at = ? WHERE id = ?', [
+    Date.now(),
+    id,
+  ]);
+}
+
+/** 按 id 读取单个未软删记录；无则返回 null（编辑预填用） */
+export function getRecordById(id: string): RecordRow | null {
+  return (
+    getDb().getFirstSync<RecordRow>(
+      'SELECT * FROM record WHERE id = ? AND is_deleted = 0',
+      [id],
+    ) ?? null
+  );
+}
+
+/**
+ * [fromMs, toMs) 内全部未软删记录（不限类型），started_at 倒序（时间轴分组用：
+ * 倒序遍历即天然按日期从近到远分组，日内条目也保持倒序）。
+ */
+export function listRecordsBetween(fromMs: number, toMs: number): RecordRow[] {
+  return getDb().getAllSync<RecordRow>(
+    'SELECT * FROM record WHERE is_deleted = 0 AND started_at >= ? AND started_at < ? ORDER BY started_at DESC, created_at DESC',
+    [fromMs, toMs],
+  );
+}
+
 /* --------------------------- 统计汇总 --------------------------- */
 
 /** 按 id 读取单个未软删活动类型；无则返回 null（快捷录入弹窗用） */

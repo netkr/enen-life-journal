@@ -100,6 +100,14 @@ export default function HomeScreen() {
           <ActivityCard key={t.id} type={t} summary={summaryById.get(t.id) ?? null} />
         ))}
       </View>
+
+      {/* 全部记录入口（M2c）：唯一的列表页入口；其余快捷入口等各自落地页就绪再加 */}
+      <Pressable
+        testID="home-timeline-link"
+        onPress={() => router.push('/timeline')}
+        style={[styles.timelineLink, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+        <Text style={[styles.timelineLinkText, { color: tokens.primary }]}>全部记录 ›</Text>
+      </Pressable>
     </ScrollView>
   );
 }
@@ -149,5 +157,17 @@ const styles = StyleSheet.create({
     marginTop: spacing.lg,
     paddingHorizontal: spacing.lg,
     gap: spacing.sm,
+  },
+  timelineLink: {
+    marginTop: spacing.lg,
+    marginHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    alignItems: 'center',
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  timelineLinkText: {
+    fontSize: fontSize.md,
+    fontWeight: fontWeight.semibold,
   },
 });
