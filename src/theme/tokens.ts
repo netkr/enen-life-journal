@@ -1,0 +1,129 @@
+/**
+ * 设计 token（light / dark 双主题）。
+ *
+ * ⚠️ 色值约束：下列所有色值均经过 WCAG 2.x 对比度计算——正文文本对比度 ≥ 4.5，
+ * 大字 / 图形对比度 ≥ 3。**不要凭美观直觉修改任何色值**；需要调整时必须重新算对比度。
+ *
+ * light / dark 两套 token 的 key 完全一致，只有值不同；用 getTokens(colorScheme) 取表。
+ */
+
+export interface GroupTokens {
+  /** 浅色底（卡片 / 徽标背景） */
+  tint: string;
+  /** 深色强调（图标 / 强调文字） */
+  deep: string;
+}
+
+export interface ThemeTokens {
+  bg: string;
+  surface: string;
+  sunken: string;
+  border: string;
+  textPrimary: string;
+  textSecondary: string;
+  textMuted: string;
+  primary: string;
+  onPrimary: string;
+  group: {
+    feeding: GroupTokens;
+    sleep: GroupTokens;
+    diaper: GroupTokens;
+    care: GroupTokens;
+    health: GroupTokens;
+    growth: GroupTokens;
+    supplement: GroupTokens;
+  };
+}
+
+export const lightTokens: ThemeTokens = {
+  bg: '#F6F6F8',
+  surface: '#FFFFFF',
+  sunken: '#EFEFF2',
+  border: '#E2E3E7',
+  textPrimary: '#1F2328',
+  textSecondary: '#5C6470',
+  textMuted: '#656D77',
+  primary: '#C33F58',
+  onPrimary: '#FFFFFF',
+  group: {
+    feeding: { tint: '#F5EFE8', deep: '#9B5E1D' },
+    sleep: { tint: '#EDEFF9', deep: '#4A5BC4' },
+    diaper: { tint: '#F2EFEC', deep: '#7A5C43' },
+    care: { tint: '#E8F2F1', deep: '#1E7874' },
+    health: { tint: '#F7E9E8', deep: '#B3261E' },
+    growth: { tint: '#ECF2ED', deep: '#3C7A4F' },
+    supplement: { tint: '#F2EDF6', deep: '#7B4EA8' },
+  },
+};
+
+export const darkTokens: ThemeTokens = {
+  bg: '#121316',
+  surface: '#1E2024',
+  sunken: '#17181B',
+  border: '#2C2E33',
+  textPrimary: '#ECEDEF',
+  textSecondary: '#A9B0BA',
+  textMuted: '#8A919C',
+  primary: '#C33F58',
+  onPrimary: '#FFFFFF',
+  group: {
+    feeding: { tint: '#342B23', deep: '#B78B5C' },
+    sleep: { tint: '#262B41', deep: '#848FD7' },
+    diaper: { tint: '#2F2B2A', deep: '#A5907F' },
+    care: { tint: '#1E3032', deep: '#62A09E' },
+    health: { tint: '#392123', deep: '#D07874' },
+    growth: { tint: '#23302C', deep: '#739F80' },
+    supplement: { tint: '#2F283C', deep: '#A587C4' },
+  },
+};
+
+/**
+ * 按 React Native 的 useColorScheme() 返回值取对应 token 表。
+ * 'unspecified' 是 RN ColorSchemeName 的一个可能值（如模拟器未设置深浅色），
+ * 与 null/undefined 一样按 light 处理。
+ */
+export function getTokens(
+  colorScheme: 'light' | 'dark' | 'unspecified' | null | undefined,
+): ThemeTokens {
+  return colorScheme === 'dark' ? darkTokens : lightTokens;
+}
+
+/** 间距刻度 */
+export const spacing = {
+  xs: 4,
+  sm: 8,
+  md: 12,
+  lg: 16,
+  xl: 20,
+  xxl: 24,
+  xxxl: 32,
+} as const;
+
+/** 圆角刻度 */
+export const radius = {
+  sm: 8,
+  md: 12,
+  lg: 16,
+  xl: 20,
+  pill: 999,
+} as const;
+
+/** 字号刻度 */
+export const fontSize = {
+  xs: 12,
+  sm: 13,
+  md: 14,
+  lg: 16,
+  xl: 18,
+  xxl: 20,
+  title: 24,
+  display: 32,
+  hero: 40,
+} as const;
+
+/** 字重刻度 */
+export const fontWeight = {
+  regular: '400',
+  semibold: '600',
+  bold: '700',
+} as const;

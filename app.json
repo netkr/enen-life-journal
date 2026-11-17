@@ -3,6 +3,7 @@
     "name": "恩恩日记",
     "slug": "enen-life-journal",
     "version": "1.0.0",
+    "scheme": "enenlifejournal",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
@@ -23,7 +24,10 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "./plugins/withReleaseSigning"
+      "./plugins/withReleaseSigning",
+      "expo-router",
+      "expo-sqlite",
+      "expo-font"
     ]
   }
 }

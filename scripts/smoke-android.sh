@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # UI smoke test for Enen Life Journal on a running Android device/emulator.
 #
-# Proves: APK installs (overwrite), app launches, JS bundle renders the M0 UI.
+# Proves: APK installs (overwrite), app launches, JS bundle renders the M2 UI
+# (expo-router tabs + real expo-sqlite migrations/seed data).
 # Usage: scripts/smoke-android.sh [serial]   (default serial: emulator-5554)
 # Env overrides: ADB_BIN
 #
@@ -115,40 +116,101 @@ if [ "$dump_ok" -ne 1 ]; then
 fi
 ui_xml="$("$adb_bin" -s "$serial" shell cat "$DEVICE_XML" | tr -d '\r')"
 
-# --- [5/8] assert the three testIDs are visible in the dump ---
-echo "[5/8] assert testIDs app-title / app-stage / app-identity ..."
-missing=""
-for tid in app-title app-stage app-identity; do
-  if ! grep -q "resource-id=\"$tid\"" <<<"$ui_xml"; then
-    missing+="$tid "
+# --- [5/8] assert the three testIDs and their text content ---
+# home-title lives on the 首页 tab (the initially active one); db-user-version /
+# db-activity-types live on the 我的 tab, so the smoke taps over to it first.
+# db-user-version must read "schema v1" and db-activity-types "活动类型 23":
+# that proves the real expo-sqlite migration (v1) and seed (23 rows) ran on device.
+echo "[5/8] assert testIDs + text (home-title / db-user-version / db-activity-types) ..."
+
+assert_testid_text() {
+  # $1 = dump xml, $2 = testID, $3 = expected substring of the node's text
+  local node text
+  node="$(printf '%s\n' "$1" | sed 's/></>\n</g' | grep "resource-id=\"$2\"" | head -1)"
+  if [ -z "$node" ]; then
+    echo "FAIL: testID '$2' missing from uiautomator dump" >&2
+    return 1
   fi
-done
-if [ -n "$missing" ]; then
-  echo "FAIL: testID(s) missing from uiautomator dump: $missing" >&2
+  text="$(sed -E -n 's/.* text="([^"]*)".*/\1/p' <<<"$node")"
+  if [ -z "$text" ] || ! grep -qF -- "$3" <<<"$text"; then
+    echo "FAIL: testID '$2' text is '$text', expected it to contain '$3'" >&2
+    return 1
+  fi
+}
+
+dump_fail_summary() {
   echo "      dump summary (first 30 nodes):" >&2
-  printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | head -30 | sed 's/^/        /' >&2
+  printf '%s\n' "$1" | sed 's/></>\n</g' | head -30 | sed 's/^/        /' >&2
+}
+
+if ! assert_testid_text "$ui_xml" home-title 恩恩日记; then
+  dump_fail_summary "$ui_xml"
   exit 1
 fi
-echo "      all three testIDs present: OK"
+echo "      home-title present, text contains 恩恩日记: OK"
 
-# --- [6/8] measure app-title width from bounds (no eyeballing) ---
-echo "[6/8] parse app-title bounds ..."
-title_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep 'resource-id="app-title"' | head -1)"
+# switch to the 我的 tab (bounds parsed from the dump; no hardcoded coordinates)
+mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*我的' | head -1)"
+if [ -z "$mine_node" ]; then
+  echo "FAIL: 我的 tab node not found in dump" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+mine_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$mine_node")"
+if [ -z "$mine_bounds" ]; then
+  echo "FAIL: 我的 tab node has no parsable bounds: $mine_node" >&2
+  exit 1
+fi
+read -r tap_x1 tap_y1 tap_x2 tap_y2 <<<"$mine_bounds"
+tap_x=$(( (tap_x1 + tap_x2) / 2 ))
+tap_y=$(( (tap_y1 + tap_y2) / 2 ))
+echo "      tapping 我的 tab at (${tap_x}, ${tap_y}) ..."
+"$adb_bin" -s "$serial" shell input tap "$tap_x" "$tap_y"
+sleep 2
+
+# re-dump on the 我的 tab (retry once, same strategy as [4/8])
+mine_dump_ok=0
+for attempt in 1 2; do
+  if "$adb_bin" -s "$serial" shell "uiautomator dump $DEVICE_XML && test -s $DEVICE_XML" >/dev/null 2>&1; then
+    mine_dump_ok=1
+    break
+  fi
+  echo "      attempt $attempt failed, retrying..."
+  sleep 3
+done
+if [ "$mine_dump_ok" -ne 1 ]; then
+  echo "FAIL: uiautomator dump failed twice on 我的 tab" >&2
+  exit 1
+fi
+ui_xml_mine="$("$adb_bin" -s "$serial" shell cat "$DEVICE_XML" | tr -d '\r')"
+
+assert_fail=0
+assert_testid_text "$ui_xml_mine" db-user-version v1 || assert_fail=1
+assert_testid_text "$ui_xml_mine" db-activity-types 23 || assert_fail=1
+if [ "$assert_fail" -ne 0 ]; then
+  dump_fail_summary "$ui_xml_mine"
+  exit 1
+fi
+echo "      db-user-version contains v1, db-activity-types contains 23: OK"
+
+# --- [6/8] measure home-title width from bounds (no eyeballing) ---
+echo "[6/8] parse home-title bounds ..."
+title_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep 'resource-id="home-title"' | head -1)"
 if [ -z "$title_node" ]; then
-  echo "FAIL: app-title node not found in dump" >&2
+  echo "FAIL: home-title node not found in dump" >&2
   exit 1
 fi
 title_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$title_node")"
 if [ -z "$title_bounds" ]; then
-  echo "FAIL: app-title node has no parsable bounds: $title_node" >&2
+  echo "FAIL: home-title node has no parsable bounds: $title_node" >&2
   exit 1
 fi
 title_width="$(awk '{print $3 - $1}' <<<"$title_bounds")"
 if ! [[ "$title_width" =~ ^[0-9]+$ ]] || [ "$title_width" -le 0 ]; then
-  echo "FAIL: app-title width is '$title_width' (bounds: $title_bounds), expected > 0" >&2
+  echo "FAIL: home-title width is '$title_width' (bounds: $title_bounds), expected > 0" >&2
   exit 1
 fi
-echo "      app-title width: ${title_width}px (bounds: $title_bounds) OK"
+echo "      home-title width: ${title_width}px (bounds: $title_bounds) OK"
 
 # --- [7/8] crash / ANR check in logcat (snapshot before exit) ---
 # Pattern is intentionally narrower than 'FATAL|AndroidRuntime|ANR|Force finishing':
