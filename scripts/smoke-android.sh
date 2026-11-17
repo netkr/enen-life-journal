@@ -418,14 +418,14 @@ echo "      card-sleep / card-formula / card-formula-add present: OK"
 # the [a-z_]+ character class (typeIds contain only lowercase letters and '_').
 card_ids_of() {
   printf '%s\n' "$1" | sed 's/></>\n</g' | grep -oE 'resource-id="card-[a-z_]+"' |
-    sed 's/^resource-id="//; s/"$//' | sort -u
+    sed 's/^resource-id="//; s/"$//' | sort -u || true
 }
 
 # bounds ("x1 y1 x2 y2") of every card container in $1, sorted by top edge
 card_bounds_sorted() {
   printf '%s\n' "$1" | sed 's/></>\n</g' | grep -E 'resource-id="card-[a-z_]+"' |
     sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' |
-    sort -n -k2,2
+    sort -n -k2,2 || true
 }
 
 card_ids_top="$(card_ids_of "$ui_xml")"
@@ -460,6 +460,14 @@ if [ "$swipe_to_y" -ge "$swipe_from_y" ]; then
   dump_fail_summary "$ui_xml"
   exit 1
 fi
+# Explicit evidence of whether the overflow path is really exercised: if the
+# last card is already in the pre-swipe dump, the swipe below is a no-op for
+# completeness (and the log says so) instead of passing silently.
+if has_testid card-bath; then
+  echo "      NOTE: card-bath already visible BEFORE the swipe (list fits one screen) - scroll path NOT exercised"
+else
+  echo "      card-bath NOT in the pre-swipe dump (list overflows one screen) - scroll path exercised"
+fi
 echo "      swiping up one screen: ($swipe_x, $swipe_from_y) -> ($swipe_x, $swipe_to_y) ..."
 "$adb_bin" -s "$serial" shell input swipe "$swipe_x" "$swipe_from_y" "$swipe_x" "$swipe_to_y" 600
 sleep 1
@@ -479,6 +487,18 @@ if [ "$union_count" -ne 12 ]; then
   exit 1
 fi
 echo "      union of both dumps = 12 cards: OK"
+
+# Status-bar top inset from the system (parsed, never hardcoded): a downward
+# drag STARTING inside [0, inset) opens the notification shade instead of
+# scrolling the list — observed at wm size 1080x1600, where the top-most
+# visible card's center (y=50) sat inside the gesture zone. Fallback 0 keeps
+# the previous behavior whenever the inset cannot be parsed.
+status_inset="$("$adb_bin" -s "$serial" shell dumpsys window displays 2>/dev/null |
+  sed -E -n 's/.*overrideNonDecorInsets=\[[0-9]+,([0-9]+)\]\[[0-9]+,[0-9]+\].*/\1/p' | head -1)"
+case "$status_inset" in
+  ''|*[!0-9]*) status_inset=0 ;;
+esac
+echo "      status-bar top inset: ${status_inset}px (scroll-back drags start below it)"
 
 # Steps [9]/[10] tap card-formula-add / card-sleep-start, which sit near the top
 # of the list and may be off-screen after the scroll -> swipe back down until
@@ -502,6 +522,15 @@ for attempt in 1 2 3; do
   read -r tx1 ty1 tx2 ty2 <<<"$back_to"
   back_x=$(( (fx1 + fx2) / 2 ))
   back_from_y=$(( (fy1 + fy2) / 2 ))
+  # On a short (or edge-to-edge) screen the top-most visible card can be cut
+  # off so far that its CENTER sits inside the status-bar pull-down gesture
+  # zone: a drag starting there opens the notification shade instead of
+  # scrolling (observed at wm size 1080x1600), and the next dump then contains
+  # only systemui nodes. Clamp the start below the system-reported inset.
+  if [ "$back_from_y" -le "$status_inset" ]; then
+    echo "      clamping scroll-back start y $back_from_y -> $status_inset (status-bar pull-down gesture zone)"
+    back_from_y=$status_inset
+  fi
   back_to_y=$(( (ty1 + ty2) / 2 ))
   if [ "$back_to_y" -le "$back_from_y" ]; then
     echo "FAIL: scroll-back geometry looks wrong (start y $back_from_y must be above end y $back_to_y)" >&2

@@ -486,7 +486,7 @@ schema_version → PRAGMA user_version
 
 **索引**`[借鉴]`：`record(type_id, started_at)`、`record(started_at)`、`record(is_deleted)`。
 
-**两处实现约定（已落地）**：
+**实现约定（已落地）**：
 - `activity_type.show_on_home`：首页默认展示哪些活动卡片（1 = 显示）。预置的 23 项里有 **12 项**为 1，见 §4.2「首页默认展示分组」。
 - `activity_type.input_schema`：**JSON 数组字符串**，元素是该类型额外的 `detail` 键名，数组顺序即表单顺序；无额外字段时为 `NULL`。例：`stool` → `["amountRatio","consistency","color"]`，`temperature` → `["method"]`。
 - `record.ended_at` 的语义：**NULL 唯一地表示「进行中」**。因此非时长类型（`volume` / `count` / `measure` / `text`）在插入时把 `ended_at` 设为**与 `started_at` 相等**（瞬时事件，时长 0），而不是留 NULL。原因：`getOngoingRecord()` 以 `ended_at IS NULL` 判定进行中，若非时长记录留 NULL，它们会被误判为进行中，首页会冒出假的计时条（M2b-2 实测踩到过）。
