@@ -6,7 +6,10 @@
 # first-run flow is always exercised; physical device: state-aware, NEVER
 # pm clear), home renders the hero + the 12-card activity stream, a real quick
 # record (formula 100 ml) lands in the DB and refreshes the card stats, and the
-# sleep timer starts/stops with the ongoing bar appearing and disappearing.
+# sleep timer starts/stops with the ongoing bar appearing and disappearing
+# (the ticking bar is verified via a raw-screencap pixel diff: measured 3/3,
+# the per-second setText keeps uiautomator from ever reaching idle, so no dump
+# is attempted while the bar is on screen).
 #
 # Usage: scripts/smoke-android.sh [serial]   (default serial: emulator-5554)
 # Env overrides: ADB_BIN
@@ -15,8 +18,11 @@
 #  - NEVER uninstall; `pm clear` ONLY when ro.kernel.qemu=1 (emulator), never
 #    on a physical device;
 #  - all adb calls use -s "$serial";
-#  - every tap coordinate is parsed from `uiautomator dump` bounds (never
-#    hardcoded).
+#  - every tap coordinate is parsed from `uiautomator dump` bounds — except
+#    the ongoing-bar stop tap, which cannot be dump-parsed (the ticking bar
+#    blocks uiautomator idle): its y is measured from raw screencap frames
+#    (changed-pixel bbox v-center) and its x is round(0.92 * the dump-measured
+#    screen width) — proportions and measurements, never hardcoded pixels.
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -239,19 +245,27 @@ text_of_testid() {
 # fresh uiautomator dump into $ui_xml (retry once, same strategy as [5/13])
 fresh_dump() {
   dump_ok=0
+  dump_err=""
   for attempt in 1 2; do
     # rm -f first: a failed dump must never be mistaken for the previous,
-    # stale dump (matters extra while the ongoing bar ticks: uiautomator
-    # cannot reach idle while a per-second text update is running)
-    if "$adb_bin" -s "$serial" shell "rm -f $DEVICE_XML; uiautomator dump $DEVICE_XML && test -s $DEVICE_XML" >/dev/null 2>&1; then
-      dump_ok=1
-      break
-    fi
+    # stale dump; retries here are ordinary robustness against transient dump
+    # hiccups, not a way to outrun an animation (see the idle diagnosis below)
+    dump_err="$("$adb_bin" -s "$serial" shell "rm -f $DEVICE_XML; uiautomator dump $DEVICE_XML && test -s $DEVICE_XML" 2>&1 | tr -d '\r')" && dump_ok=1 && break
     echo "      attempt $attempt failed, retrying..."
     sleep 3
   done
   if [ "$dump_ok" -ne 1 ]; then
-    echo "FAIL: uiautomator dump failed twice" >&2
+    # Measured failure mode of uiautomator on a continuously animated UI
+    # (e.g. the ongoing bar's per-second setText): the idle wait never
+    # completes, the tool exits 0 WITHOUT writing the file, and only stderr
+    # reveals why ("ERROR: could not get idle state."). `&& test -s` alone
+    # would degrade this into a generic "dump failed", so name the cause
+    # explicitly: the next persistent animation gets diagnosed on sight.
+    if grep -q 'could not get idle state' <<<"$dump_err"; then
+      echo "FAIL: dump 被 idle 等待阻塞（界面有持续动画）: $dump_err" >&2
+    else
+      echo "FAIL: uiautomator dump failed twice: ${dump_err:-<no output>}" >&2
+    fi
     return 1
   fi
   ui_xml="$("$adb_bin" -s "$serial" shell cat "$DEVICE_XML" | tr -d '\r')"
@@ -632,47 +646,201 @@ else
 fi
 
 # --- [10/13] sleep timer: start -> ongoing bar -> stop -> bar gone ---
+# Verification channel (measured on this emulator, 3/3 runs): while the bar
+# ticks (setText every second) uiautomator can NEVER reach idle — it exits 0,
+# prints "ERROR: could not get idle state." to stderr and writes NO file. So
+# no dump is attempted while the bar is on screen. The bar is instead verified
+# through a channel that does not depend on idle at all: two raw
+# `adb exec-out screencap` frames (no -p: width/height/format header followed
+# by raw RGBA pixels; on this API-35 emulator the header is measured to be
+# 16B — one u32 more than the classic 12B — see the python reader below)
+# taken ~2s apart, diffed per pixel. The changed-pixel
+# bounding box is the per-second-ticking digits — that both proves the timer
+# really ticks and locates the bar for the stop tap below.
 echo "[10/13] sleep timer: start -> ongoing-bar -> stop -> gone ..."
-tap_testid card-sleep-start
-# The ongoing bar ticks EVERY second (spec: 每秒刷新), and a per-second text
-# update keeps the accessibility stream busy: uiautomator can only reach idle
-# in the quiet window right after the bar mounts, BEFORE the first tick fires
-# (~1s). Race it: fire dumps back-to-back with no sleep and accept the first
-# one that contains ongoing-bar. (Verified empirically: first attempt succeeds
-# consistently; once ticking, every dump fails with "could not get idle state".)
-bar_found=0
-for a in 1 2 3 4 5; do
-  if "$adb_bin" -s "$serial" shell "rm -f $DEVICE_XML; uiautomator dump $DEVICE_XML && test -s $DEVICE_XML" >/dev/null 2>&1; then
-    ui_xml="$("$adb_bin" -s "$serial" shell cat "$DEVICE_XML" | tr -d '\r')"
-    if has_testid ongoing-bar; then
-      bar_found=1
-      break
-    fi
-  fi
-done
-if [ "$bar_found" -ne 1 ]; then
-  echo "FAIL: ongoing-bar not captured in any dump (timer ticking blocks uiautomator idle)" >&2
+
+# Pre-flight dump (no bar on screen yet -> idle reachable): the measured
+# screen size + hero bottom edge become the reference frame for the asserts
+# below, and the bar must be absent before the timer starts.
+if ! fresh_dump; then
   exit 1
 fi
-if ! assert_testid_exists "$ui_xml" ongoing-elapsed; then dump_fail_summary "$ui_xml"; exit 1; fi
-if ! assert_testid_exists "$ui_xml" ongoing-stop; then dump_fail_summary "$ui_xml"; exit 1; fi
-elapsed_text="$(text_of_testid ongoing-elapsed)"
-if ! grep -qE '^[0-9]{2,}:[0-5][0-9]:[0-5][0-9]$' <<<"$elapsed_text"; then
-  echo "FAIL: ongoing-elapsed text is '$elapsed_text', expected HH:MM:SS" >&2
+first_bounds="$(printf '%s\n' "$ui_xml" | grep -m1 -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"')" || true
+if [ -z "$first_bounds" ]; then
+  echo "FAIL: no bounds attribute in the dump (cannot derive the screen size)" >&2
   dump_fail_summary "$ui_xml"
   exit 1
 fi
-echo "      ongoing-bar present, elapsed '$elapsed_text': OK"
+# The dump's first bounds attribute belongs to the root node = the app window;
+# its width always equals the display width, and uiautomator bounds, `input
+# tap` and screencap all live in the same display-pixel space.
+read -r _root_x _root_y screen_w screen_h <<<"$(sed -E 's/^bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"$/\1 \2 \3 \4/' <<<"$first_bounds")"
+hero_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep 'resource-id="home-hero"' | head -1)"
+hero_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$hero_node")"
+if ! [[ "$screen_w" =~ ^[0-9]+$ ]] || [ "$screen_w" -le 0 ] || [ -z "$hero_bounds" ]; then
+  echo "FAIL: cannot derive screen width / hero bounds (root: '$first_bounds', hero: '$hero_bounds')" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+read -r _hx1 _hy1 _hx2 hero_bottom <<<"$hero_bounds"
+if ! assert_testid_absent "$ui_xml" ongoing-bar; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      pre-start: screen ${screen_w}x${screen_h}, hero bottom ${hero_bottom}px, ongoing-bar absent: OK"
 
-tap_testid ongoing-stop
-sleep 2
-# timer stopped -> per-second updates stop -> UI is idle again -> normal dump
-if ! fresh_dump; then exit 1; fi
+tap_testid card-sleep-start
+sleep 1 # the bar mounts within this window; frame 1 then shows it ticking
+raw_ts="$(date +%Y%m%d-%H%M%S)"
+raw1="$OUT_DIR/ongoing-frame1-$raw_ts.raw"
+raw2="$OUT_DIR/ongoing-frame2-$raw_ts.raw"
+"$adb_bin" -s "$serial" exec-out screencap > "$raw1"
+sleep 2 # ~2s between the frames: the per-second tick guarantees changed pixels
+"$adb_bin" -s "$serial" exec-out screencap > "$raw2"
+
+# Per-pixel diff of the two raw frames: RGB only (alpha ignored), a pixel
+# counts as changed when any channel differs by more than 8 — raw frames are
+# uncompressed, so real render changes are far larger and the threshold only
+# filters sub-threshold dithering. The scan is bounded BELOW the measured hero
+# bottom edge: the status-bar clock is a legitimate once-per-minute change
+# that would otherwise pollute a whole-screen bbox and shift the measured
+# v-center, while the bar itself is asserted to sit below the hero — bounding
+# the scan by that measured edge only removes false positives and never masks
+# a real failure (no ticking below the hero => zero changed pixels => FAIL).
+diff_line="$(python3 - "$raw1" "$raw2" "$hero_bottom" "$screen_w" <<'PYEOF'
+import sys, struct
+
+def read_frame(path):
+    with open(path, 'rb') as f:
+        blob = f.read()
+    if len(blob) < 12:
+        raise SystemExit(f"FAIL: {path}: only {len(blob)} bytes, no screencap header")
+    w, h, fmt = struct.unpack('<III', blob[:12])
+    if not (0 < w < 20000 and 0 < h < 20000):
+        raise SystemExit(f"FAIL: {path}: implausible header {w}x{h} fmt={fmt} (not a raw screencap?)")
+    # Measured on this API-35 emulator: the raw header is 16 bytes — an extra
+    # u32 (dataspace/colorspace field) after width/height/format; older
+    # devices use the classic 12-byte header. Disambiguate by measured size.
+    payload = None
+    for hdr_bytes in (16, 12):
+        if len(blob) == hdr_bytes + w * h * 4:
+            payload = blob[hdr_bytes:]
+            break
+    if payload is None:
+        raise SystemExit(
+            f"FAIL: {path}: size {len(blob)}B matches neither 12+{w * h * 4}B "
+            f"nor 16+{w * h * 4}B for {w}x{h} fmt={fmt} (PNG output or truncated?)")
+    return w, h, fmt, payload
+
+w, h, fmt, a = read_frame(sys.argv[1])
+w2, h2, fmt2, b = read_frame(sys.argv[2])
+if (w, h, fmt) != (w2, h2, fmt2):
+    raise SystemExit(f"FAIL: frame headers differ: {w}x{h} fmt={fmt} vs {w2}x{h2} fmt={fmt2}")
+if w != int(sys.argv[4]):
+    raise SystemExit(f"FAIL: raw frame width {w} != dump-derived screen width {sys.argv[4]} (coordinate spaces disagree)")
+hero_bottom = int(sys.argv[3])
+if hero_bottom >= h:
+    raise SystemExit(f"FAIL: hero bottom {hero_bottom}px >= frame height {h}px")
+
+TH = 8  # per-channel threshold (see rationale in the surrounding comment)
+changed = 0
+minx = miny = 1 << 30
+maxx = maxy = -1
+stride = w * 4
+for y in range(hero_bottom + 1, h):
+    off = y * stride
+    ra = a[off:off + stride]
+    rb = b[off:off + stride]
+    if ra == rb:  # byte-wise compare in C: skip identical rows cheaply
+        continue
+    for x in range(w):
+        o = x * 4
+        dr = ra[o] - rb[o]
+        dg = ra[o + 1] - rb[o + 1]
+        db = ra[o + 2] - rb[o + 2]
+        if dr > TH or dr < -TH or dg > TH or dg < -TH or db > TH or db < -TH:
+            changed += 1
+            if x < minx: minx = x
+            if x > maxx: maxx = x
+            if y < miny: miny = y
+            if y > maxy: maxy = y
+
+if maxx < 0:
+    print(f"{w} {h} 0 0 0 0 0")
+else:
+    print(f"{w} {h} {minx} {miny} {maxx} {maxy} {changed}")
+PYEOF
+)" || {
+  echo "FAIL: raw-frame diff aborted (see the python diagnostic above)" >&2
+  exit 1
+}
+read -r frame_w frame_h tb_x1 tb_y1 tb_x2 tb_y2 diff_pixels <<<"$diff_line"
+if [ "$diff_pixels" -le 0 ]; then
+  echo "FAIL: 0 changed pixels below the hero bottom (${hero_bottom}px) between the two raw frames — nothing is ticking where the bar should be (frames: $raw1 / $raw2)" >&2
+  exit 1
+fi
+tick_w=$((tb_x2 - tb_x1 + 1))
+tick_h=$((tb_y2 - tb_y1 + 1))
+vcenter=$(((tb_y1 + tb_y2) / 2))
+# Asserts (all values measured, printed on failure):
+#  - something IS ticking (diff_pixels > 0);
+#  - it ticks where the bar lives: v-center strictly below the hero bottom and
+#    within the spec'd 400px band below it;
+#  - it is the digits, not the whole bar: width well under half the screen
+#    (measured tick bboxes are a few percent of the screen width).
+if [ "$vcenter" -le "$hero_bottom" ] || [ "$vcenter" -gt "$((hero_bottom + 400))" ]; then
+  echo "FAIL: changed-region v-center ${vcenter}px is outside (hero bottom ${hero_bottom}px, +400px]: bbox=(${tb_x1},${tb_y1})-(${tb_x2},${tb_y2}) ${tick_w}x${tick_h}, ${diff_pixels}px changed" >&2
+  exit 1
+fi
+if [ "$tick_w" -ge "$((screen_w / 2))" ]; then
+  echo "FAIL: changed-region width ${tick_w}px is not clearly narrower than the ${screen_w}px screen: bbox=(${tb_x1},${tb_y1})-(${tb_x2},${tb_y2}), ${diff_pixels}px changed — expected a digits-sized region" >&2
+  exit 1
+fi
+echo "      tick diff: ${diff_pixels}px changed, bbox=(${tb_x1},${tb_y1})-(${tb_x2},${tb_y2}) ${tick_w}x${tick_h}, v-center ${vcenter}px, hero bottom ${hero_bottom}px: OK"
+
+# Visual evidence with the bar on screen: `screencap` never waits for idle, so
+# it works while the timer ticks ([13/13] runs after the bar is gone and thus
+# cannot show it).
+shot_ongoing="$OUT_DIR/ongoing-bar-$(date +%Y%m%d-%H%M%S).png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-ongoing.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-ongoing.png "$shot_ongoing" >/dev/null
+echo "      ongoing-bar on-screen evidence: $shot_ongoing"
+
+# Stop tap: y = the measured v-center of the ticking digits (digits and button
+# are both vertically centered in the bar row); x = round(screen_w * 0.92) —
+# the right-edge button position derived from the MEASURED screen width by
+# proportion, not a hardcoded pixel value. Self-checking: if this tap misses
+# the button, the bar keeps ticking, the fresh_dump below is blocked by the
+# idle wait (reported as such) and the bar-absent asserts fail loudly.
+stop_x=$(((screen_w * 92 + 50) / 100))
+echo "      tapping ongoing-stop at (${stop_x}, ${vcenter}) ..."
+"$adb_bin" -s "$serial" shell input tap "$stop_x" "$vcenter"
+sleep 1 # unmount settles; the timer has stopped, so idle is reachable again
+if ! fresh_dump; then
+  exit 1
+fi
 if ! assert_testid_absent "$ui_xml" ongoing-bar; then
   dump_fail_summary "$ui_xml"
   exit 1
 fi
 echo "      ongoing-bar gone after stop: OK"
+# The record now has ended_at set, so the static 上次 line must no longer read
+# 进行中, and it must show the just-ended session's duration (shape-checked;
+# formatDurationText renders N秒 / N分钟 / ..., so a ~5s session is N秒).
+if ! assert_testid_exists "$ui_xml" card-sleep-last; then dump_fail_summary "$ui_xml"; exit 1; fi
+sleep_last_after="$(text_of_testid card-sleep-last)"
+if grep -qF '进行中' <<<"$sleep_last_after"; then
+  echo "FAIL: card-sleep-last still contains 进行中 after stop: '$sleep_last_after'" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      card-sleep-last '$sleep_last_after' no longer contains 进行中: OK"
+if ! grep -qE '[0-9]+秒|[0-9]+分钟' <<<"$sleep_last_after"; then
+  echo "FAIL: card-sleep-last '$sleep_last_after' contains no duration shape ([0-9]+秒|[0-9]+分钟)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      card-sleep-last '$sleep_last_after' contains a duration: OK"
 
 # --- [11/13] measure home-hero width from bounds (no eyeballing) ---
 echo "[11/13] parse home-hero bounds ..."
