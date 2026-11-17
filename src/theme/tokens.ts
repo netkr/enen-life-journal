@@ -33,6 +33,17 @@ export interface ThemeTokens {
     growth: GroupTokens;
     supplement: GroupTokens;
   };
+  /** 首页头区（Hero）专用：暖粉橙渐变底 + 深字（PRD「方案 E」） */
+  hero: {
+    /** 渐变起点色 */
+    gradStart: string;
+    /** 渐变终点色 */
+    gradEnd: string;
+    /** 昵称（大字） */
+    textPrimary: string;
+    /** 年龄行 */
+    textSecondary: string;
+  };
 }
 
 export const lightTokens: ThemeTokens = {
@@ -53,6 +64,12 @@ export const lightTokens: ThemeTokens = {
     health: { tint: '#F7E9E8', deep: '#B3261E' },
     growth: { tint: '#ECF2ED', deep: '#3C7A4F' },
     supplement: { tint: '#F2EDF6', deep: '#7B4EA8' },
+  },
+  hero: {
+    gradStart: '#F2AEB8',
+    gradEnd: '#F8CDAE',
+    textPrimary: '#1F2328',
+    textSecondary: '#3F4652',
   },
 };
 
@@ -75,6 +92,12 @@ export const darkTokens: ThemeTokens = {
     growth: { tint: '#23302C', deep: '#739F80' },
     supplement: { tint: '#2F283C', deep: '#A587C4' },
   },
+  hero: {
+    gradStart: '#2A1B20',
+    gradEnd: '#2E2320',
+    textPrimary: '#ECEDEF',
+    textSecondary: '#A9B0BA',
+  },
 };
 
 /**
@@ -86,6 +109,16 @@ export function getTokens(
   colorScheme: 'light' | 'dark' | 'unspecified' | null | undefined,
 ): ThemeTokens {
   return colorScheme === 'dark' ? darkTokens : lightTokens;
+}
+
+/**
+ * 按分组键取分组色。groupKey 应是 group 的键（feeding/sleep/diaper/care/health/
+ * growth/supplement）；未知 groupKey（将来自定义分组的种子数据可能引入）回退到
+ * care 分组，不抛错。
+ */
+export function groupColor(tokens: ThemeTokens, groupKey: string): GroupTokens {
+  const key = groupKey as keyof ThemeTokens['group'];
+  return tokens.group[key] ?? tokens.group.care;
 }
 
 /** 间距刻度 */

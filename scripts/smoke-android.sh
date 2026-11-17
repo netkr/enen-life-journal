@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # UI smoke test for Enen Life Journal on a running Android device/emulator.
 #
-# Proves: APK installs (overwrite), app launches, JS bundle renders the M2 UI
-# (expo-router tabs + real expo-sqlite migrations/seed data).
+# Proves: APK installs (overwrite), app launches, first-run onboarding saves a
+# baby profile to real expo-sqlite, and home renders the hero (name + exact age).
 # Usage: scripts/smoke-android.sh [serial]   (default serial: emulator-5554)
 # Env overrides: ADB_BIN
 #
@@ -116,12 +116,12 @@ if [ "$dump_ok" -ne 1 ]; then
 fi
 ui_xml="$("$adb_bin" -s "$serial" shell cat "$DEVICE_XML" | tr -d '\r')"
 
-# --- [5/8] assert the three testIDs and their text content ---
-# home-title lives on the 首页 tab (the initially active one); db-user-version /
-# db-activity-types live on the 我的 tab, so the smoke taps over to it first.
-# db-user-version must read "schema v1" and db-activity-types "活动类型 23":
-# that proves the real expo-sqlite migration (v1) and seed (23 rows) ran on device.
-echo "[5/8] assert testIDs + text (home-title / db-user-version / db-activity-types) ..."
+# --- [5/8] first-run onboarding: fill baby profile, save, assert home hero ---
+# NOTE: this step assumes an EMPTY baby_profile (first-run onboarding). If the
+# profile was already saved on this device, cold start lands on home directly
+# and this step fails; `adb shell pm clear com.luxn.enenlifejournal` resets it.
+# input text only supports ASCII, hence the ASCII name and YYYY-MM-DD date.
+echo "[5/8] fill baby profile (onboarding) -> save -> assert home hero ..."
 
 assert_testid_text() {
   # $1 = dump xml, $2 = testID, $3 = expected substring of the node's text
@@ -143,13 +143,120 @@ dump_fail_summary() {
   printf '%s\n' "$1" | sed 's/></>\n</g' | head -30 | sed 's/^/        /' >&2
 }
 
-if ! assert_testid_text "$ui_xml" home-title 恩恩日记; then
+# exists-only check (assert_testid_text also requires non-empty text, which an
+# untouched TextInput does not have yet)
+assert_testid_exists() {
+  # $1 = dump xml, $2 = testID
+  if [ -z "$(printf '%s\n' "$1" | sed 's/></>\n</g' | grep "resource-id=\"$2\"" | head -1)" ]; then
+    echo "FAIL: testID '$2' missing from uiautomator dump" >&2
+    return 1
+  fi
+}
+
+# center coordinates ("x y") of a testID's node, parsed from its dump bounds
+# (never hardcode tap coordinates)
+center_of() {
+  local node bounds
+  node="$(printf '%s\n' "$1" | sed 's/></>\n</g' | grep "resource-id=\"$2\"" | head -1)"
+  if [ -z "$node" ]; then
+    echo "FAIL: testID '$2' missing from uiautomator dump" >&2
+    return 1
+  fi
+  bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$node")"
+  if [ -z "$bounds" ]; then
+    echo "FAIL: testID '$2' node has no parsable bounds: $node" >&2
+    return 1
+  fi
+  read -r bx1 by1 bx2 by2 <<<"$bounds"
+  echo "$(( (bx1 + bx2) / 2 )) $(( (by1 + by2) / 2 ))"
+}
+
+# fresh uiautomator dump into $ui_xml (retry once, same strategy as [4/8])
+fresh_dump() {
+  dump_ok=0
+  for attempt in 1 2; do
+    if "$adb_bin" -s "$serial" shell "uiautomator dump $DEVICE_XML && test -s $DEVICE_XML" >/dev/null 2>&1; then
+      dump_ok=1
+      break
+    fi
+    echo "      attempt $attempt failed, retrying..."
+    sleep 3
+  done
+  if [ "$dump_ok" -ne 1 ]; then
+    echo "FAIL: uiautomator dump failed twice" >&2
+    return 1
+  fi
+  ui_xml="$("$adb_bin" -s "$serial" shell cat "$DEVICE_XML" | tr -d '\r')"
+}
+
+if ! assert_testid_exists "$ui_xml" profile-name; then
   dump_fail_summary "$ui_xml"
   exit 1
 fi
-echo "      home-title present, text contains 恩恩日记: OK"
+echo "      profile-name present: OK"
 
-# switch to the 我的 tab (bounds parsed from the dump; no hardcoded coordinates)
+# tap profile-name -> type the name -> close the keyboard (BACK only hides the
+# IME here because it is guaranteed open after tapping the field)
+coords="$(center_of "$ui_xml" profile-name)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r tap_x tap_y <<<"$coords"
+echo "      tapping profile-name at (${tap_x}, ${tap_y}) ..."
+"$adb_bin" -s "$serial" shell input tap "$tap_x" "$tap_y"
+sleep 1
+"$adb_bin" -s "$serial" shell input text Enen
+sleep 1
+"$adb_bin" -s "$serial" shell input keyevent 4
+sleep 1
+
+# tap profile-birthday -> type the birthday -> close the keyboard
+coords="$(center_of "$ui_xml" profile-birthday)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r tap_x tap_y <<<"$coords"
+echo "      tapping profile-birthday at (${tap_x}, ${tap_y}) ..."
+"$adb_bin" -s "$serial" shell input tap "$tap_x" "$tap_y"
+sleep 1
+"$adb_bin" -s "$serial" shell input text 2025-04-25
+sleep 1
+"$adb_bin" -s "$serial" shell input keyevent 4
+sleep 1
+
+# tap save; after saving the app returns to home
+coords="$(center_of "$ui_xml" profile-save)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r tap_x tap_y <<<"$coords"
+echo "      tapping profile-save at (${tap_x}, ${tap_y}) ..."
+"$adb_bin" -s "$serial" shell input tap "$tap_x" "$tap_y"
+sleep 3
+
+if ! fresh_dump; then
+  exit 1
+fi
+
+if ! assert_testid_exists "$ui_xml" home-hero; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      home-hero present: OK"
+
+if ! assert_testid_text "$ui_xml" hero-name Enen; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      hero-name contains Enen: OK"
+
+# hero-age must be non-empty and look like an exact age (N岁 / N个月 / N天 may
+# appear inside longer forms such as "1岁6个月零24天"). The exact value changes
+# with the current date, so only the shape is asserted here; correctness of the
+# computed age itself is covered by tests/age.test.ts.
+hero_age_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep 'resource-id="hero-age"' | head -1)"
+hero_age_text="$(sed -E -n 's/.* text="([^"]*)".*/\1/p' <<<"$hero_age_node")"
+if [ -z "$hero_age_text" ] || ! grep -qE '[0-9]+岁|[0-9]+个月|[0-9]+天' <<<"$hero_age_text"; then
+  echo "FAIL: hero-age text is '$hero_age_text', expected non-empty text matching [0-9]+岁|[0-9]+个月|[0-9]+天" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      hero-age '$hero_age_text' matches age pattern: OK"
+
+# DB assertions on the 我的 tab: db-user-version "schema v1" + db-activity-types
+# "活动类型 23" are the only on-device proof that the migration (v1) and the
+# 23-row seed really ran against real expo-sqlite.
 mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*我的' | head -1)"
 if [ -z "$mine_node" ]; then
   echo "FAIL: 我的 tab node not found in dump" >&2
@@ -169,48 +276,60 @@ echo "      tapping 我的 tab at (${tap_x}, ${tap_y}) ..."
 sleep 2
 
 # re-dump on the 我的 tab (retry once, same strategy as [4/8])
-mine_dump_ok=0
-for attempt in 1 2; do
-  if "$adb_bin" -s "$serial" shell "uiautomator dump $DEVICE_XML && test -s $DEVICE_XML" >/dev/null 2>&1; then
-    mine_dump_ok=1
-    break
-  fi
-  echo "      attempt $attempt failed, retrying..."
-  sleep 3
-done
-if [ "$mine_dump_ok" -ne 1 ]; then
-  echo "FAIL: uiautomator dump failed twice on 我的 tab" >&2
+if ! fresh_dump; then
   exit 1
 fi
-ui_xml_mine="$("$adb_bin" -s "$serial" shell cat "$DEVICE_XML" | tr -d '\r')"
 
 assert_fail=0
-assert_testid_text "$ui_xml_mine" db-user-version v1 || assert_fail=1
-assert_testid_text "$ui_xml_mine" db-activity-types 23 || assert_fail=1
+assert_testid_text "$ui_xml" db-user-version v1 || assert_fail=1
+assert_testid_text "$ui_xml" db-activity-types 23 || assert_fail=1
 if [ "$assert_fail" -ne 0 ]; then
-  dump_fail_summary "$ui_xml_mine"
+  dump_fail_summary "$ui_xml"
   exit 1
 fi
 echo "      db-user-version contains v1, db-activity-types contains 23: OK"
 
-# --- [6/8] measure home-title width from bounds (no eyeballing) ---
-echo "[6/8] parse home-title bounds ..."
-title_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep 'resource-id="home-title"' | head -1)"
-if [ -z "$title_node" ]; then
-  echo "FAIL: home-title node not found in dump" >&2
+# switch back to the 首页 tab and re-dump, so step [6] parses home-hero
+home_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*首页' | head -1)"
+if [ -z "$home_node" ]; then
+  echo "FAIL: 首页 tab node not found in dump" >&2
+  dump_fail_summary "$ui_xml"
   exit 1
 fi
-title_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$title_node")"
-if [ -z "$title_bounds" ]; then
-  echo "FAIL: home-title node has no parsable bounds: $title_node" >&2
+home_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$home_node")"
+if [ -z "$home_bounds" ]; then
+  echo "FAIL: 首页 tab node has no parsable bounds: $home_node" >&2
   exit 1
 fi
-title_width="$(awk '{print $3 - $1}' <<<"$title_bounds")"
-if ! [[ "$title_width" =~ ^[0-9]+$ ]] || [ "$title_width" -le 0 ]; then
-  echo "FAIL: home-title width is '$title_width' (bounds: $title_bounds), expected > 0" >&2
+read -r tap_x1 tap_y1 tap_x2 tap_y2 <<<"$home_bounds"
+tap_x=$(( (tap_x1 + tap_x2) / 2 ))
+tap_y=$(( (tap_y1 + tap_y2) / 2 ))
+echo "      tapping 首页 tab at (${tap_x}, ${tap_y}) ..."
+"$adb_bin" -s "$serial" shell input tap "$tap_x" "$tap_y"
+sleep 2
+
+if ! fresh_dump; then
   exit 1
 fi
-echo "      home-title width: ${title_width}px (bounds: $title_bounds) OK"
+
+# --- [6/8] measure home-hero width from bounds (no eyeballing) ---
+echo "[6/8] parse home-hero bounds ..."
+hero_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep 'resource-id="home-hero"' | head -1)"
+if [ -z "$hero_node" ]; then
+  echo "FAIL: home-hero node not found in dump" >&2
+  exit 1
+fi
+hero_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$hero_node")"
+if [ -z "$hero_bounds" ]; then
+  echo "FAIL: home-hero node has no parsable bounds: $hero_node" >&2
+  exit 1
+fi
+hero_width="$(awk '{print $3 - $1}' <<<"$hero_bounds")"
+if ! [[ "$hero_width" =~ ^[0-9]+$ ]] || [ "$hero_width" -le 0 ]; then
+  echo "FAIL: home-hero width is '$hero_width' (bounds: $hero_bounds), expected > 0" >&2
+  exit 1
+fi
+echo "      home-hero width: ${hero_width}px (bounds: $hero_bounds) OK"
 
 # --- [7/8] crash / ANR check in logcat (snapshot before exit) ---
 # Pattern is intentionally narrower than 'FATAL|AndroidRuntime|ANR|Force finishing':
@@ -238,4 +357,4 @@ if [ -n "$fail_reason" ]; then
   exit 1
 fi
 
-echo "PASS: install/launch/render OK - testIDs + width(${title_width}px) verified, logcat clean, screenshot: $shot"
+echo "PASS: install/launch/onboarding/render OK - hero(${hero_width}px) + profile form verified, logcat clean, screenshot: $shot"

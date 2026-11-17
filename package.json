@@ -16,6 +16,7 @@
     "expo": "~57.0.4",
     "expo-constants": "~57.0.24",
     "expo-font": "~57.0.4",
+    "expo-linear-gradient": "~57.0.2",
     "expo-linking": "~57.0.14",
     "expo-router": "~57.0.31",
     "expo-sqlite": "~57.0.5",

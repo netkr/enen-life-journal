@@ -1,39 +1,58 @@
 /**
- * 根布局：启动时初始化数据库（迁移 + 首次种子），完成后才渲染子路由。
- * 初始化期间显示加载态，失败显示错误信息（不白屏）。
+ * 根布局：启动时初始化数据库（迁移 + 首次种子）→ 初始化全局 store（读档案等），
+ * 全部完成后才渲染子路由。初始化期间显示加载态，失败显示错误信息（不白屏）。
+ *
+ * 首次引导：档案为空（未填过）时 router.replace('/profile')。为避免
+ * 「先渲染首页再跳」的闪烁，replace 落地前首页之上覆盖一层加载态
+ * （同一个 testID="root-loading"），pathname 变为 /profile 后自动消失。
  */
 
-import { Stack } from 'expo-router';
+import { usePathname, router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View, useColorScheme } from 'react-native';
 
-import { getDbStatus, initDatabase, type DbStatus } from '../src/db/expoAdapter.ts';
+import { initDatabase } from '../src/db/expoAdapter.ts';
+import { useAppStore } from '../src/store/useAppStore.ts';
 import { getTokens } from '../src/theme/tokens.ts';
 
 type DbPhase =
   | { phase: 'loading' }
   | { phase: 'error'; message: string }
-  | { phase: 'ready'; status: DbStatus };
+  | { phase: 'ready' };
 
 export default function RootLayout() {
   const colorScheme = useColorScheme();
   const tokens = getTokens(colorScheme);
-  const [state, setState] = useState<DbPhase>({ phase: 'loading' });
+  const [dbPhase, setDbPhase] = useState<DbPhase>({ phase: 'loading' });
+
+  const ready = useAppStore((s) => s.ready);
+  const baby = useAppStore((s) => s.baby);
+  const storeError = useAppStore((s) => s.error);
+  const initStore = useAppStore((s) => s.init);
+  const pathname = usePathname();
 
   useEffect(() => {
     try {
       initDatabase();
-      setState({ phase: 'ready', status: getDbStatus() });
+      initStore();
+      setDbPhase({ phase: 'ready' });
     } catch (e) {
-      setState({
+      setDbPhase({
         phase: 'error',
         message: e instanceof Error ? e.message : String(e),
       });
     }
-  }, []);
+  }, [initStore]);
 
-  if (state.phase === 'loading') {
+  /** 未填档案（且库本身没有故障）→ 首次引导去档案页 */
+  const needsOnboarding = dbPhase.phase === 'ready' && ready && storeError === null && baby === null;
+
+  useEffect(() => {
+    if (needsOnboarding) router.replace('/profile');
+  }, [needsOnboarding]);
+
+  if (dbPhase.phase === 'loading') {
     return (
       <View
         testID="root-loading"
@@ -44,23 +63,34 @@ export default function RootLayout() {
     );
   }
 
-  if (state.phase === 'error') {
+  if (dbPhase.phase === 'error') {
     return (
       <View
         testID="root-error"
         style={[styles.center, { backgroundColor: tokens.bg }]}>
         <Text style={[styles.errorTitle, { color: tokens.primary }]}>数据库初始化失败</Text>
         <Text testID="db-error" style={[styles.errorText, { color: tokens.textSecondary }]}>
-          {state.message}
+          {dbPhase.message}
         </Text>
       </View>
     );
   }
 
+  // 引导跳转尚未落地时，用加载态盖住首页，防止「首页闪一下再跳」
+  const coveringForOnboarding = needsOnboarding && !pathname.startsWith('/profile');
+
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bg }}>
       <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: tokens.bg } }} />
+      {coveringForOnboarding && (
+        <View
+          testID="root-loading"
+          style={[StyleSheet.absoluteFill, styles.center, { backgroundColor: tokens.bg }]}>
+          <ActivityIndicator size="large" testID="db-loading" />
+          <Text style={[styles.loadingText, { color: tokens.textSecondary }]}>正在准备…</Text>
+        </View>
+      )}
     </View>
   );
 }

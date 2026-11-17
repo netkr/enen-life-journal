@@ -1,0 +1,306 @@
+/**
+ * 数据访问层（expo-sqlite 同步 API，调用风格与 expoAdapter.ts 一致）。
+ *
+ * 约定：
+ * - 所有 SQL 一律用 `?` 占位符参数化，绝不拼接外部输入；
+ *   仅有的动态部分（listActivityTypes 的过滤子句、updateRecord 的 SET 列名）
+ *   由**代码内固定字面量**组成，不包含任何运行时外部字符串。
+ * - 时间戳一律 epoch 毫秒；区间查询统一按**半开区间 [fromMs, toMs)** 处理
+ *   （started_at >= ? AND started_at < ?），与 src/logic/duration.ts 的
+ *   splitByLocalDay「含起点、不含终点」约定一致。
+ * - 本仓库不使用 DELETE 语句：删除语义一律 UPDATE ... SET is_deleted = 1。
+ * - 自然日边界复用 src/logic/duration.ts 的 splitByLocalDay，不另写边界逻辑。
+ */
+
+import { openDatabaseSync, type SQLiteDatabase, type SQLiteBindValue } from 'expo-sqlite';
+
+import { splitByLocalDay } from '../logic/duration.ts';
+import { DB_FILE_NAME } from './expoAdapter.ts';
+import type { ActivityTypeRow, RecordRow } from './types.ts';
+
+/**
+ * 模块内持有连接（与 expoAdapter 的 activeDb 同理，避免每次查询重复开连接）。
+ * 首次调用前根布局已跑完 initDatabase()（迁移 + 种子），这里只负责读写。
+ */
+let cachedDb: SQLiteDatabase | null = null;
+
+function getDb(): SQLiteDatabase {
+  if (!cachedDb) cachedDb = openDatabaseSync(DB_FILE_NAME);
+  return cachedDb;
+}
+
+/* ---------------------------- 宝宝档案 ---------------------------- */
+
+/** 宝宝档案（单行表 baby_profile 的业务视图，id 恒为 1） */
+export interface BabyProfile {
+  name: string;
+  gender: string | null;
+  birthdayDate: string | null;
+  birthdayTime: string | null;
+  avatarKey: string | null;
+  note: string | null;
+}
+
+/** 读取宝宝档案；未填过时返回 null */
+export function getBabyProfile(): BabyProfile | null {
+  const row = getDb().getFirstSync<{
+    name: string;
+    gender: string | null;
+    birthday_date: string | null;
+    birthday_time: string | null;
+    avatar_key: string | null;
+    note: string | null;
+  }>(
+    'SELECT name, gender, birthday_date, birthday_time, avatar_key, note FROM baby_profile WHERE id = 1',
+  );
+  if (!row) return null;
+  return {
+    name: row.name,
+    gender: row.gender,
+    birthdayDate: row.birthday_date,
+    birthdayTime: row.birthday_time,
+    avatarKey: row.avatar_key,
+    note: row.note,
+  };
+}
+
+/** 保存宝宝档案的字段（M2b 只开放这三项） */
+export interface SaveBabyProfileInput {
+  name: string;
+  gender: string | null;
+  birthdayDate: string | null;
+}
+
+/** upsert 单行档案（INSERT ... ON CONFLICT(id) DO UPDATE），updated_at 用当前毫秒 */
+export function saveBabyProfile(profile: SaveBabyProfileInput): void {
+  const now = Date.now();
+  getDb().runSync(
+    `INSERT INTO baby_profile (
+      id, name, gender, birthday_date, birthday_time, avatar_key, note, created_at, updated_at
+    ) VALUES (1, ?, ?, ?, NULL, NULL, NULL, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name,
+      gender = excluded.gender,
+      birthday_date = excluded.birthday_date,
+      updated_at = excluded.updated_at`,
+    [profile.name, profile.gender, profile.birthdayDate, now, now],
+  );
+}
+
+/* ---------------------------- 活动类型 ---------------------------- */
+
+export interface ListActivityTypesOptions {
+  /** 只取首页展示的（show_on_home = 1），默认 false */
+  homeOnly?: boolean;
+  /** 只取启用的（is_enabled = 1），默认 true */
+  enabledOnly?: boolean;
+}
+
+/** 列出未软删的活动类型，按 sort_order 升序；过滤子句全部为固定字面量 */
+export function listActivityTypes(opts: ListActivityTypesOptions = {}): ActivityTypeRow[] {
+  const { homeOnly = false, enabledOnly = true } = opts;
+  const clauses: string[] = ['is_deleted = 0'];
+  if (homeOnly) clauses.push('show_on_home = 1');
+  if (enabledOnly) clauses.push('is_enabled = 1');
+  return getDb().getAllSync<ActivityTypeRow>(
+    `SELECT * FROM activity_type WHERE ${clauses.join(' AND ')} ORDER BY sort_order ASC`,
+  );
+}
+
+/* ------------------------------ 记录 ------------------------------ */
+
+/** 读取某类型最近一条未软删记录（按开始时间倒序）；无记录返回 null */
+export function getLatestRecord(typeId: string): RecordRow | null {
+  return (
+    getDb().getFirstSync<RecordRow>(
+      'SELECT * FROM record WHERE type_id = ? AND is_deleted = 0 ORDER BY started_at DESC, created_at DESC LIMIT 1',
+      [typeId],
+    ) ?? null
+  );
+}
+
+/** [fromMs, toMs) 内某类型的未软删记录条数 */
+export function countRecords(typeId: string, fromMs: number, toMs: number): number {
+  const row = getDb().getFirstSync<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM record WHERE type_id = ? AND is_deleted = 0 AND started_at >= ? AND started_at < ?',
+    [typeId, fromMs, toMs],
+  );
+  return row?.n ?? 0;
+}
+
+/** [fromMs, toMs) 内某类型的 amount 合计；无记录 / 全为 null 时返回 0 */
+export function sumAmount(typeId: string, fromMs: number, toMs: number): number {
+  const row = getDb().getFirstSync<{ s: number }>(
+    'SELECT COALESCE(SUM(amount), 0) AS s FROM record WHERE type_id = ? AND is_deleted = 0 AND started_at >= ? AND started_at < ?',
+    [typeId, fromMs, toMs],
+  );
+  return row?.s ?? 0;
+}
+
+/** [fromMs, toMs) 内某类型的 count 合计；无记录 / 全为 null 时返回 0 */
+export function sumCount(typeId: string, fromMs: number, toMs: number): number {
+  const row = getDb().getFirstSync<{ s: number }>(
+    'SELECT COALESCE(SUM(count), 0) AS s FROM record WHERE type_id = ? AND is_deleted = 0 AND started_at >= ? AND started_at < ?',
+    [typeId, fromMs, toMs],
+  );
+  return row?.s ?? 0;
+}
+
+/**
+ * [fromMs, toMs) 内某类型的时长合计（ended_at - started_at）；
+ * 只统计 ended_at 非空的行。
+ */
+export function sumDurationMs(typeId: string, fromMs: number, toMs: number): number {
+  const row = getDb().getFirstSync<{ s: number }>(
+    'SELECT COALESCE(SUM(ended_at - started_at), 0) AS s FROM record WHERE type_id = ? AND is_deleted = 0 AND ended_at IS NOT NULL AND started_at >= ? AND started_at < ?',
+    [typeId, fromMs, toMs],
+  );
+  return row?.s ?? 0;
+}
+
+/** 唯一一条进行中记录（ended_at IS NULL 且未软删）；没有则返回 null */
+export function getOngoingRecord(): RecordRow | null {
+  return (
+    getDb().getFirstSync<RecordRow>(
+      'SELECT * FROM record WHERE ended_at IS NULL AND is_deleted = 0 ORDER BY started_at DESC LIMIT 1',
+    ) ?? null
+  );
+}
+
+/** 新建记录的输入（id 由调用方生成，如 UUID；created_at/updated_at 由本层填当前毫秒） */
+export interface NewRecordInput {
+  id: string;
+  typeId: string;
+  startedAt: number;
+  endedAt: number | null;
+  amount: number | null;
+  unit: string | null;
+  count: number | null;
+  side: string | null;
+  /** JSON 字符串或 null */
+  detail: string | null;
+  note: string | null;
+}
+
+/** 插入一条未软删记录 */
+export function insertRecord(rec: NewRecordInput): void {
+  const now = Date.now();
+  getDb().runSync(
+    `INSERT INTO record (
+      id, type_id, started_at, ended_at, amount, unit, count, side, detail, note,
+      created_at, updated_at, is_deleted
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+    [
+      rec.id,
+      rec.typeId,
+      rec.startedAt,
+      rec.endedAt,
+      rec.amount,
+      rec.unit,
+      rec.count,
+      rec.side,
+      rec.detail,
+      rec.note,
+      now,
+      now,
+    ],
+  );
+}
+
+/** 可被 updateRecord 修改的字段（列名到补丁键的映射，固定白名单） */
+export interface RecordPatch {
+  typeId?: string;
+  startedAt?: number;
+  endedAt?: number | null;
+  amount?: number | null;
+  unit?: string | null;
+  count?: number | null;
+  side?: string | null;
+  detail?: string | null;
+  note?: string | null;
+}
+
+const RECORD_PATCH_COLUMNS: ReadonlyArray<readonly [keyof RecordPatch, string]> = [
+  ['typeId', 'type_id'],
+  ['startedAt', 'started_at'],
+  ['endedAt', 'ended_at'],
+  ['amount', 'amount'],
+  ['unit', 'unit'],
+  ['count', 'count'],
+  ['side', 'side'],
+  ['detail', 'detail'],
+  ['note', 'note'],
+];
+
+/** 按补丁更新记录（SET 列名来自上面的固定白名单，值参数化）；updated_at 总是刷新 */
+export function updateRecord(id: string, patch: RecordPatch): void {
+  const sets: string[] = [];
+  const params: SQLiteBindValue[] = [];
+  for (const [key, column] of RECORD_PATCH_COLUMNS) {
+    if (patch[key] === undefined) continue;
+    sets.push(`${column} = ?`);
+    params.push(patch[key]);
+  }
+  sets.push('updated_at = ?');
+  params.push(Date.now());
+  params.push(id);
+  getDb().runSync(`UPDATE record SET ${sets.join(', ')} WHERE id = ?`, params);
+}
+
+/** 软删：UPDATE ... SET is_deleted = 1（本仓库绝不 DELETE） */
+export function softDeleteRecord(id: string): void {
+  getDb().runSync('UPDATE record SET is_deleted = 1, updated_at = ? WHERE id = ?', [
+    Date.now(),
+    id,
+  ]);
+}
+
+/* --------------------------- 统计汇总 --------------------------- */
+
+/** 单个活动类型的首页统计摘要 */
+export interface TypeSummary {
+  typeId: string;
+  lastRecord: RecordRow | null;
+  /** 「今天」（本地日 [零点, 明天零点)）的记录条数 */
+  todayCount: number;
+  /** 「今天」的 amount 合计 */
+  todayAmount: number;
+  /** 「近24小时」（半开 [nowMs - 86400000, nowMs + 1)，含恰好落在 now 的记录）的记录条数 */
+  last24hCount: number;
+  /** 「近24小时」的 amount 合计 */
+  last24hAmount: number;
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * 对每个类型汇总首页卡片所需统计。
+ * 口径（PRD §4.7，两者不同，UI 必须分别标注）：
+ * - 「今天」= 本地自然日 [今天零点, 明天零点)；
+ * - 「近24小时」= 滑动窗口 [nowMs - 86400000, nowMs + 1)（整数毫秒下等价于
+ *   闭区间 [.., nowMs]，仍包含恰好落在 now 的记录）。
+ * 自然日边界由 src/logic/duration.ts 的 splitByLocalDay 计算。
+ */
+export function getTypeSummaries(
+  types: ReadonlyArray<{ id: string }>,
+  nowMs: number,
+): TypeSummary[] {
+  // offsetMinutes：splitByLocalDay 约定相对 UTC 的偏移分钟数（+08:00 → 480）；
+  // Date#getTimezoneOffset 是「西半球为正」的相反符号，故取负。
+  const offsetMinutes = -new Date(nowMs).getTimezoneOffset();
+  const [todaySlice] = splitByLocalDay(nowMs, nowMs + 1, offsetMinutes);
+  const dayStart = todaySlice.dayStartMs;
+  const todayTo = dayStart + DAY_MS; // 半开 [今天零点, 明天零点)
+  const from24h = nowMs - DAY_MS;
+  // 半开上界取 nowMs + 1：started_at == nowMs 的记录仍计入近24小时
+  const to24h = nowMs + 1;
+
+  return types.map((t) => ({
+    typeId: t.id,
+    lastRecord: getLatestRecord(t.id),
+    todayCount: countRecords(t.id, dayStart, todayTo),
+    todayAmount: sumAmount(t.id, dayStart, todayTo),
+    last24hCount: countRecords(t.id, from24h, to24h),
+    last24hAmount: sumAmount(t.id, from24h, to24h),
+  }));
+}
