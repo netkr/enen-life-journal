@@ -29,7 +29,10 @@
 # the picker opened and says so in the PASS line. After the import the home tab
 # is revisited to assert ongoing-bar is ABSENT ([11e2]): an imported record
 # with endedAt:null would pin a forever-ticking ghost timer there (the app
-# treats ended_at IS NULL as ongoing; PRD §5 实现约定).
+# treats ended_at IS NULL as ongoing; PRD §5 实现约定). The script then returns
+# to the mine tab WITHOUT restarting the app and RE-PARSES db-record-count
+# ([11e3]: base+3+2 on the automated import path; the no-restart focus re-read
+# regression guard for the 1986421 fix) and db-activity-types (still 23).
 # M5a additions: the mine page gains a 设置（外观 / 时间格式）entry -> the
 # settings screen switches themeMode (theme-system/light/dark pills) and
 # timeFormat (timeformat-system/12/24). The theme switch is verified with
@@ -2152,6 +2155,48 @@ if ! fresh_dump; then
   exit 1
 fi
 
+# --- [11e3/13] mine tab AFTER the import: no-restart focus re-read (1986421 guard) ---
+# 1986421 fixed "the mine page goes stale after the import" (useMemo([]) ->
+# useFocusEffect re-read) but no smoke assert guarded it: db-record-count was
+# parsed ONCE in [7] as the export base and never re-parsed afterwards. This
+# step runs on the mine tab WITHOUT restarting the app (that is the whole
+# point: the assert only proves a refresh if the SAME process re-reads on
+# focus), so re-parse it now:
+#   - automated import path: exactly 2 records arrived (the synthetic backup),
+#     so the count must read base + 3 ([9]/[10]/[11c]) + 2 = base + 5; a stale
+#     page would still show base + 3 here.
+#   - fallback path (picker not automated): nothing was imported, so the count
+#     must still read base + 3 — the no-restart re-parse is still exercised.
+# db-activity-types must still read 23 (the import must not disturb the
+# seeded types).
+echo "[11e3/13] mine tab after import: db-record-count re-parsed WITHOUT an app restart ..."
+after_import_text="$(text_of_testid db-record-count || true)"
+after_import_n="$(sed -E -n 's/^记录 ([0-9]+)$/\1/p' <<<"$after_import_text")"
+if [ "$import_automated" -eq 1 ]; then
+  expected_after_import=$((mine_record_base + 5))
+  if [ "$after_import_n" != "$expected_after_import" ]; then
+    echo "FAIL: after the import db-record-count is '$after_import_text' (parsed: '$after_import_n'), expected 记录 $expected_after_import (base $mine_record_base + 3 from [9]/[10]/[11c] + 2 imported) — the mine page did not refresh on focus (1986421 regression) or the import wrote an unexpected count" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  mine_guard_note="db-record-count re-read $after_import_n == base($mine_record_base)+3+2 (no restart)"
+  echo "      $mine_guard_note: OK"
+else
+  expected_after_import=$((mine_record_base + 3))
+  if [ "$after_import_n" != "$expected_after_import" ]; then
+    echo "FAIL: fallback run (no automated import) db-record-count is '$after_import_text' (parsed: '$after_import_n'), expected 记录 $expected_after_import (base $mine_record_base + 3, nothing imported)" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  mine_guard_note="fallback run: db-record-count re-read $after_import_n == base($mine_record_base)+3 (no import)"
+  echo "      $mine_guard_note: OK"
+fi
+if ! assert_testid_text "$ui_xml" db-activity-types 23; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      db-activity-types still 23 after import: OK"
+
 # --- [11f/13] settings (M5a): mine entry -> theme dark/light PIXEL evidence ---
 # -> time format 12h/24h asserts on the timeline -> settings restored.
 # Theme switching is proven the only honest way a color change can be proven
@@ -2536,4 +2581,4 @@ if [ -n "$fail_reason" ]; then
   exit 1
 fi
 
-echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/import/post-import-ongoing-bar-absent/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / $shot"
+echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/import/post-import-ongoing-bar-absent/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, post-import mine re-read: $mine_guard_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / $shot"

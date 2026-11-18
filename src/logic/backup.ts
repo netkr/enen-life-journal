@@ -13,6 +13,16 @@
  * 的逐行冲突，用户仍能在 App 内看到并改回。代价是备份与本地可能有行级分歧，
  * 由恢复完成后的计数（inserted/updated/skipped）向用户如实呈现。
  *
+ * baby 档案是唯一的例外：不是整行覆盖，而是**字段级非空合并**。迁移工具
+ * 产出的备份总是带 baby（只是 gender / birthdayDate 等常为 null），若整行
+ * 覆盖，「先填好档案、再导入历史备份」就会把刚填的性别与生日清成 null——
+ * 这直接违反导入确认对话框「不会删除任何数据」的承诺。因此：可空字段
+ * （gender / birthdayDate / birthdayTime / avatarKey / note）备份为 null 时
+ * 保留库中现有值；name（NOT NULL）备份为空串时保留库中现有值、非空则
+ * 覆盖；created_at 冲突时保持库中现有值（备份里的建档时间属于「那个库」）；
+ * updated_at 取备份值（与本文件其余 upsert 一致，重复导入幂等）。
+ * 详见 BABY_UPSERT_SQL 处的注释。
+ *
  * ※ PRD §4.10 若把导入描述为「覆盖 / 替换恢复」，措辞需相应更新为
  *   「合并恢复（按 id upsert，绝不删除现有数据）」。
  *
@@ -561,17 +571,33 @@ ON CONFLICT(id) DO UPDATE SET
 const SETTING_UPSERT_SQL = `INSERT INTO settings (key, value) VALUES (?, ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value`;
 
+/**
+ * baby 的 upsert 是「字段级非空合并」，不是整行覆盖（语义见文件头与
+ * restoreBackup 的注释；迁移产出的备份总带 baby，但可空字段常为 null，
+ * 整行覆盖会把「先填档案再导入」的本机档案清空）。ON CONFLICT 分支：
+ * - 可空字段（gender / birthday_date / birthday_time / avatar_key / note）：
+ *   COALESCE(excluded.x, baby_profile.x) —— 备份为 null → 保留库中现有值，
+ *   绝不把本机已填的非空值改成空；
+ * - name（NOT NULL）：备份为空串 → 保留库中现有值（空串视为「备份没有
+ *   这个信息」，与 null 同类），非空 → 覆盖；
+ * - created_at：保持库中现有值 —— 备份里的 created_at 是「那个库」的建档
+ *   时间，不是本机的；
+ * - updated_at：取备份值 —— 与本文件其余 upsert（record / activity_type /
+ *   reminder 的 updated_at = excluded.updated_at）语义一致，且同一备份
+ *   重复导入结果幂等（不会一再刷新时间戳）。
+ * 首次插入（本机原本无档案，正常迁移路径）不受影响：全部取备份值。
+ */
 const BABY_UPSERT_SQL = `INSERT INTO baby_profile (
   id, name, gender, birthday_date, birthday_time, avatar_key, note, created_at, updated_at
 ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
-  name = excluded.name,
-  gender = excluded.gender,
-  birthday_date = excluded.birthday_date,
-  birthday_time = excluded.birthday_time,
-  avatar_key = excluded.avatar_key,
-  note = excluded.note,
-  created_at = excluded.created_at,
+  name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE baby_profile.name END,
+  gender = COALESCE(excluded.gender, baby_profile.gender),
+  birthday_date = COALESCE(excluded.birthday_date, baby_profile.birthday_date),
+  birthday_time = COALESCE(excluded.birthday_time, baby_profile.birthday_time),
+  avatar_key = COALESCE(excluded.avatar_key, baby_profile.avatar_key),
+  note = COALESCE(excluded.note, baby_profile.note),
+  created_at = baby_profile.created_at,
   updated_at = excluded.updated_at`;
 
 /**
@@ -582,6 +608,13 @@ ON CONFLICT(id) DO UPDATE SET
  * - 备份里没有的现有行一律保留；绝不 DELETE；
  * - 整个恢复包在一个事务里：任何一条失败整体回滚，库里不会留下半份备份；
  * - baby 为 null（备份没带档案）时**保留**库里现有档案，不覆盖为空；
+ * - baby 非 null 时按**字段级非空合并** upsert（BABY_UPSERT_SQL）：可空字段
+ *   （gender / birthdayDate / birthdayTime / avatarKey / note）备份为 null →
+ *   保留库中现有值；name 备份为空串 → 保留库中现有值，非空 → 覆盖——
+ *   绝不把本机已填的非空值改成空（迁移备份总带 baby 而可空字段常为 null，
+ *   整行覆盖会把「先填档案再导入」的数据清空，违反「不会删除任何数据」
+ *   的承诺）；created_at 冲突时保持库中现有值（建档时间属于本库），
+ *   updated_at 取备份值（与其余表 upsert 一致，重复导入幂等）；
  * - reminders 的 typeId 非空但无法归属时跳过该条（外键不可满足），
  *   不计入记录口径的 skipped。
  */

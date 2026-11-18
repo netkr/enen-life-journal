@@ -10,10 +10,12 @@ import { runMigrations } from '../src/db/migrations.ts';
 import { BUILTIN_ACTIVITY_TYPES, insertBuiltinActivityTypes } from '../src/db/seed.ts';
 import {
   BACKUP_FORMAT,
+  BACKUP_SCHEMA_VERSION,
   buildBackup,
   parseBackup,
   restoreBackup,
   summarizeBackup,
+  type BackupBaby,
   type BackupFile,
 } from '../src/logic/backup.ts';
 import { buildAllCsvFiles } from '../src/logic/csv.ts';
@@ -515,4 +517,114 @@ test('备份文件类型兜底：BackupFile 形状（导出文本可再解析）
   if (roundTripped.ok) {
     assert.deepEqual(roundTripped.backup, backup);
   }
+});
+
+/* ------------------------------ baby 字段级非空合并 ------------------------------ */
+/* 迁移产出的备份总是带 baby（gender/birthdayDate 常为 null）。restoreBackup
+ * 对 baby 做字段级非空合并：备份的 null/空串绝不覆盖库中已有的非空值，
+ * 否则「先填档案再导入」会把刚填的性别与生日清空（违反导入确认对话框
+ * 「不会删除任何数据」的承诺）。以下 4 例覆盖两条合并方向与两条边界。 */
+
+/** 本机档案 INSERT（id 恒为 1；created_at/updated_at 用可辨识的固定值） */
+const BABY_INSERT_SQL = `INSERT INTO baby_profile (
+  id, name, gender, birthday_date, birthday_time, avatar_key, note, created_at, updated_at
+) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+/** 备份里一份字段齐全的 baby（各用例按需把字段改成 null / 空串） */
+const BACKUP_BABY: BackupBaby = {
+  name: '恩恩', gender: 'girl', birthdayDate: '2025-01-01', birthdayTime: '09:30',
+  avatarKey: null, note: '备份备注', createdAt: 1_000, updatedAt: 1_001,
+};
+
+/** 只带 baby 的最小合法备份 JSON 文本（records 等为空数组即可通过严格解析） */
+function babyOnlyBackupJson(baby: BackupBaby | null): string {
+  return JSON.stringify({
+    format: BACKUP_FORMAT,
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    exportedAt: '2026-03-01T00:00:00.000Z',
+    appVersion: '1.0.0-test',
+    baby,
+    activityTypes: [],
+    records: [],
+    reminders: [],
+    settings: [],
+  } satisfies BackupFile);
+}
+
+/** 解析 + 恢复一份 baby-only 备份（应始终成功且不产生记录级计数） */
+function restoreBabyOnly(db: Db, json: string): void {
+  const parsed = parseBackup(json);
+  assert.ok(parsed.ok, `备份应通过严格解析：${parsed.ok ? '' : JSON.stringify(parsed.errors)}`);
+  if (!parsed.ok) return;
+  assert.deepEqual(restoreBackup(db, parsed.backup), { inserted: 0, updated: 0, skipped: 0 });
+}
+
+/** baby_profile 里 id=1 那一行的普通对象视图（node:sqlite 行是 null 原型） */
+function babyRow(raw: DatabaseSync): Record<string, unknown> {
+  const row = raw.prepare('SELECT * FROM baby_profile WHERE id = 1').get();
+  assert.ok(row !== undefined, 'baby_profile 里应存在 id=1 的行');
+  return { ...(row as Record<string, unknown>) };
+}
+
+test('baby 合并：备份的 null 不清掉本机已填的 gender/birthdayDate，name 非空仍覆盖', () => {
+  const { raw, db } = freshAppDb();
+  db.run(BABY_INSERT_SQL, ['本地名', 'boy', '2025-04-25', '08:00', null, '本地备注', 5_000_000, 5_000_001]);
+
+  restoreBabyOnly(db, babyOnlyBackupJson({
+    ...BACKUP_BABY,
+    gender: null, birthdayDate: null, birthdayTime: null, avatarKey: null, note: null,
+  }));
+
+  const row = babyRow(raw);
+  assert.equal(row.name, '恩恩'); // name 非空 → 覆盖
+  assert.equal(row.gender, 'boy'); // 备份 null → 保留本机（原缺陷会把它清成 null）
+  assert.equal(row.birthday_date, '2025-04-25'); // 同上
+  assert.equal(row.birthday_time, '08:00');
+  assert.equal(row.avatar_key, null); // 两边都是 null → 仍为 null
+  assert.equal(row.note, '本地备注');
+  assert.equal(row.created_at, 5_000_000); // 建档时间保持本库（备份的是那个库的时间）
+  assert.equal(row.updated_at, 1_001); // updated_at 取备份值
+});
+
+test('baby 合并：非空备份值确实覆盖本机值（gender boy -> girl）', () => {
+  const { raw, db } = freshAppDb();
+  db.run(BABY_INSERT_SQL, ['本地名', 'boy', '2025-04-25', null, null, null, 5_000_000, 5_000_001]);
+
+  restoreBabyOnly(db, babyOnlyBackupJson(BACKUP_BABY));
+
+  const row = babyRow(raw);
+  assert.equal(row.name, '恩恩');
+  assert.equal(row.gender, 'girl'); // 非空 → 覆盖（合并语义不能退化成「从不覆盖」）
+  assert.equal(row.birthday_date, '2025-01-01');
+  assert.equal(row.birthday_time, '09:30');
+  assert.equal(row.note, '备份备注');
+});
+
+test('baby 合并：备份 name 为空串时保留本机 name（空串与 null 同类）', () => {
+  const { raw, db } = freshAppDb();
+  db.run(BABY_INSERT_SQL, ['恩恩', 'boy', null, null, null, null, 5_000_000, 5_000_001]);
+
+  restoreBabyOnly(db, babyOnlyBackupJson({ ...BACKUP_BABY, name: '' }));
+
+  const row = babyRow(raw);
+  assert.equal(row.name, '恩恩'); // 空串不得覆盖非空 name
+  assert.equal(row.gender, 'girl'); // 备份非空字段照常覆盖
+});
+
+test('baby 合并：本机无档案时带档案的备份正常写入（迁移路径不受影响）', () => {
+  const { raw, db } = freshAppDb();
+
+  restoreBabyOnly(db, babyOnlyBackupJson(BACKUP_BABY));
+
+  assert.deepEqual(babyRow(raw), {
+    id: 1,
+    name: '恩恩',
+    gender: 'girl',
+    birthday_date: '2025-01-01',
+    birthday_time: '09:30',
+    avatar_key: null,
+    note: '备份备注',
+    created_at: 1_000, // 首次插入没有本机值可比 → 全部取备份值
+    updated_at: 1_001,
+  });
 });
