@@ -5,6 +5,15 @@
 只用 Python 3 标准库（zipfile / xml.etree.ElementTree / json / re / hashlib 等），
 不引入任何第三方依赖。
 
+──────────────────────────────────────────────────────────────────────────────
+⚠ 备份 schema 的权威定义在 src/logic/backup.ts（BackupFile 接口 + parseBackup
+  的逐字段严格校验）。只对齐 `format` / `schemaVersion` 这两个字符串是**不够
+  的**——同名格式串背后字段的形状（顶层键、baby/activityTypes/records 各自的
+  字段与类型、settings 是数组、records[].detail 是 JSON 字符串等）必须逐字段
+  与那里一致，否则 App 导入时会整包拒绝。**改动本脚本的输出形状时，必须同步
+  核对 src/logic/backup.ts**，不要凭记忆或旧样例文件改。
+──────────────────────────────────────────────────────────────────────────────
+
 用法：
     python3 scripts/migrate_babylife_xlsx.py 恩恩数据.xlsx --out migration-out
 
@@ -417,6 +426,9 @@ class Migrator:
 
     def _record(self, type_id, start, end, amount=None, unit=None,
                 count=None, side=None, detail=None, note=''):
+        # detail 的 DB 列是 TEXT（src/db/schema.ts），App 校验要求「JSON 字符串
+        # 或 null」（src/logic/backup.ts isStrOrNull）——嵌套对象会被整包拒绝。
+        # 空对象序列化为 null（不是缺键：records[i] 每个键都必须存在且类型正确）。
         rec = {
             'id': None,  # 排序后统一编号
             'typeId': type_id,
@@ -426,13 +438,12 @@ class Migrator:
             'unit': unit,
             'count': count,
             'side': side,
+            'detail': json.dumps(detail, ensure_ascii=False) if detail else None,
+            'note': note or '',
+            'createdAt': start,
+            'updatedAt': start,
+            'isDeleted': 0,
         }
-        if detail:  # detail 为空对象时整体省略
-            rec['detail'] = detail
-        rec['note'] = note or ''
-        rec['createdAt'] = start
-        rec['updatedAt'] = start
-        rec['isDeleted'] = 0
         return rec
 
     def _start_ms(self, sheet, rownum, row, col):
@@ -774,33 +785,61 @@ def extract_baby_name(sheets, migrator):
     return names[0]
 
 
-def build_backup(input_name, sha256_hex, tz_text, exported_at, migrator, baby_name):
+def build_backup(exported_at, app_version, now_ms, migrator, baby_name):
+    """组装与 src/logic/backup.ts 的 BackupFile **逐字段同形**的备份 dict。
+
+    - appVersion / baby.createdAt / baby.updatedAt / settings 数组 / detail JSON
+      字符串等形状约定全部以 backup.ts 为准（见模块头部的说明）；
+    - baby.createdAt/updatedAt：源数据没有建档时间，用迁移执行时刻（now_ms）
+      ——这是「该档案在导入端何时成立」的语义，不是任何源数据的伪造；
+    - 动态自定义类型补全 BackupActivityType 的全部字段（groupKey='custom'、
+      sortOrder 从 1000 起排在全部内置类型之后、showOnHome=1 便于导入后补记）；
+    - 顶层只保留 schema 里的 9 个键：generator / source 等溯源信息只进
+      migration-report.txt，不进备份 JSON（BackupFile 没有这些字段）。
+    """
     records = sorted(migrator.records, key=lambda r: (r['startedAt'], r['_seq']))
     for i, rec in enumerate(records, 1):
         rec['id'] = 'mig-%06d' % i
         del rec['_seq']
+    custom_types = []
+    for n, (tid, name) in enumerate(sorted(migrator.custom_types.items())):
+        custom_types.append({
+            'id': tid,
+            'name': name,
+            'groupKey': 'custom',
+            'iconKey': None,
+            'colorKey': None,
+            'metricKind': 'count',
+            'unit': None,
+            'inputSchema': None,
+            'sortOrder': 1000 + n,
+            'showOnHome': 1,
+            'isBuiltin': 0,
+            'isEnabled': 1,
+            'userModified': 0,
+            'isDeleted': 0,
+            'createdAt': now_ms,
+            'updatedAt': now_ms,
+        })
     return {
         'format': 'enen-life-journal-backup',
         'schemaVersion': 1,
         'exportedAt': exported_at,
-        'generator': 'migrate_babylife_xlsx.py',
-        'source': {'file': input_name, 'sha256': sha256_hex, 'tzOffset': tz_text},
+        'appVersion': app_version,
         'baby': {
-            'id': 1,
             'name': baby_name,
             'gender': None,        # 源数据没有，绝不猜测
             'birthdayDate': None,  # 源数据没有，绝不猜测
             'birthdayTime': None,
             'avatarKey': None,
             'note': '由「宝宝生活记录」导出迁移；性别与出生日期需在 App 中补填',
+            'createdAt': now_ms,
+            'updatedAt': now_ms,
         },
-        'activityTypes': [
-            {'id': tid, 'name': name, 'metricKind': 'count'}
-            for tid, name in sorted(migrator.custom_types.items())
-        ],
+        'activityTypes': custom_types,
         'records': records,
         'reminders': [],
-        'settings': {},
+        'settings': [],
     }
 
 
@@ -822,6 +861,7 @@ def build_report(input_name, sha256_hex, tz_text, exported_at, migrator, backup)
     lines.append('源文件:   %s' % input_name)
     lines.append('sha256:   %s' % sha256_hex)
     lines.append('时区:     %s' % tz_text)
+    lines.append('App 版本: %s' % backup.get('appVersion', '?'))
     lines.append('动态自定义类型: %d 个' % len(migrator.custom_types))
     lines.append('')
     lines.append('## 2. 总条数')
@@ -891,6 +931,23 @@ def build_report(input_name, sha256_hex, tz_text, exported_at, migrator, backup)
     return '\n'.join(lines) + '\n'
 
 
+def read_app_version():
+    """读 app.json 的 expo.version（备份面向的 App 版本）；读不到返回 None。
+
+    appVersion 不参与解析，但它进了备份 JSON 就要真实——用仓库根目录的
+    app.json（scripts/ 的上一级），绝不硬编码版本号。
+    """
+    app_json = Path(__file__).resolve().parent.parent / 'app.json'
+    try:
+        data = json.loads(app_json.read_text(encoding='utf-8'))
+        version = data['expo']['version']
+        if isinstance(version, str) and version:
+            return version
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 # ---------------------------------------------------------------- 入口
 
 def run(input_path, out_dir, tz_text):
@@ -911,8 +968,15 @@ def run(input_path, out_dir, tz_text):
     migrator.warn('missing_baby_info', '-', '-',
                   '源数据无性别与出生日期，导入后需在 App 中补填（gender/birthdayDate 保持 null）')
 
+    app_version = read_app_version()
+    if app_version is None:
+        app_version = 'unknown'
+        migrator.warn('app_version_missing', '-', '-',
+                      '未能读取 app.json 的 expo.version，appVersion 使用占位 "unknown"')
+
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     exported_at = datetime.now(timezone.utc).isoformat(timespec='seconds')
-    backup = build_backup(path.name, sha256_hex, tz_text, exported_at, migrator, baby_name)
+    backup = build_backup(exported_at, app_version, now_ms, migrator, baby_name)
     report = build_report(path.name, sha256_hex, tz_text, exported_at, migrator, backup)
 
     out = Path(out_dir)

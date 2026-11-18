@@ -7,12 +7,14 @@
     python3 scripts/test_migrate_babylife_xlsx.py
 """
 
+import json
 import unittest
 from datetime import datetime, timedelta, timezone
 
 from migrate_babylife_xlsx import (
     Migrator,
     _named_handler,
+    build_backup,
     build_report,
     classify_note,
     column_index_from_ref,
@@ -242,7 +244,7 @@ class TestBreastfeedHandler(unittest.TestCase):
         self.assertEqual(rec['typeId'], 'breastfeed')
         self.assertEqual(rec['side'], 'left')
         self.assertEqual(rec['endedAt'], epoch_ms(2025, 6, 16, 2, 49))
-        self.assertEqual(rec['detail'], {'statedMinutes': 4})  # 左侧时长为空则不写
+        self.assertEqual(json.loads(rec['detail']), {'statedMinutes': 4})  # 左侧时长为空则不写
 
     def test_bottle_becomes_volume(self):
         rec = self.mig._h_breast('母乳（恩恩）', 3,
@@ -290,7 +292,7 @@ class TestBreastfeedHandler(unittest.TestCase):
                                   '量': '6分钟', '选项': '左侧',
                                   '左侧时长': '6'},
                                  epoch_ms(2026, 4, 29, 10, 51))
-        self.assertEqual(rec['detail']['leftMinutes'], 6)
+        self.assertEqual(json.loads(rec['detail'])['leftMinutes'], 6)
 
 
 class TestMissingSourceWarnings(unittest.TestCase):
@@ -332,7 +334,7 @@ class TestMissingSourceWarnings(unittest.TestCase):
                                  '结束时间': '2025-06-16 12:10:00', '名称': ''},
                                 epoch_ms(2025, 6, 16, 12, 0))
         self.assertEqual(rec['typeId'], 'solid')
-        self.assertNotIn('detail', rec)    # detail.name 缺失，不用空串补
+        self.assertIsNone(rec['detail'])   # detail.name 缺失 → null，不用空串补
         self.assertEqual([w['category'] for w in self.mig.warnings],
                          ['missing_source_name'])
 
@@ -342,7 +344,7 @@ class TestMissingSourceWarnings(unittest.TestCase):
             {'时间': '2025-06-16 09:00:00', '名称': ''},
             epoch_ms(2025, 6, 16, 9, 0))
         self.assertEqual(rec['typeId'], 'medication')
-        self.assertNotIn('detail', rec)
+        self.assertIsNone(rec['detail'])
         self.assertEqual([w['category'] for w in self.mig.warnings],
                          ['missing_source_name'])
 
@@ -359,6 +361,77 @@ class TestMissingSourceWarnings(unittest.TestCase):
                               {'records': []})
         self.assertIn('[option_missing] 母乳（恩恩） 第9行: 母乳「选项」为空\n', report)
         self.assertNotIn('原始', report)   # 既有类别空 raw 仍不显示「原始」段
+
+
+class TestBackupShape(unittest.TestCase):
+    """build_backup 产物必须与 src/logic/backup.ts 的 BackupFile 逐字段同形。
+
+    曾因「只对齐 format 字符串、字段形状不同」被 App 的 parseBackup 整包拒绝
+    （缺 appVersion、baby 缺 createdAt/updatedAt、settings 是对象、records[]
+    .detail 是嵌套对象）——本类锁死外层形状，防止回退。
+    """
+
+    def setUp(self):
+        self.mig = Migrator(TZ8)
+        rec = self.mig._h_pee('小便（恩恩）', 2,
+                              {'时间': '2025-06-16 10:00:00', '备注': '2'},
+                              epoch_ms(2025, 6, 16, 10, 0))
+        rec['_seq'] = 1  # 真实流程里由 process_sheet 写入
+        self.mig.records.append(rec)
+        self.mig._register_custom_type('晒太阳')
+        self.now_ms = epoch_ms(2026, 11, 18, 8, 0)
+        self.backup = build_backup('2026-11-18T00:00:00+00:00', '1.0.0',
+                                   self.now_ms, self.mig, '恩恩')
+
+    def test_top_level_keys_exactly_match_schema(self):
+        self.assertEqual(
+            sorted(self.backup.keys()),
+            ['activityTypes', 'appVersion', 'baby', 'exportedAt', 'format',
+             'records', 'reminders', 'schemaVersion', 'settings'])
+
+    def test_app_version_string_and_settings_array(self):
+        self.assertEqual(self.backup['appVersion'], '1.0.0')
+        self.assertEqual(self.backup['settings'], [])
+        self.assertEqual(self.backup['reminders'], [])
+
+    def test_baby_has_timestamps_and_no_extra_id(self):
+        baby = self.backup['baby']
+        self.assertEqual(
+            sorted(baby.keys()),
+            ['avatarKey', 'birthdayDate', 'birthdayTime', 'createdAt',
+             'gender', 'name', 'note', 'updatedAt'])
+        self.assertEqual(baby['createdAt'], self.now_ms)
+        self.assertEqual(baby['updatedAt'], self.now_ms)
+
+    def test_custom_activity_type_has_all_schema_fields(self):
+        (t,) = self.backup['activityTypes']
+        self.assertEqual(
+            sorted(t.keys()),
+            ['colorKey', 'createdAt', 'groupKey', 'iconKey', 'id', 'inputSchema',
+             'isBuiltin', 'isDeleted', 'isEnabled', 'metricKind', 'name',
+             'showOnHome', 'sortOrder', 'unit', 'updatedAt', 'userModified'])
+        self.assertEqual(t['metricKind'], 'count')
+        self.assertEqual(t['isBuiltin'], 0)
+        self.assertEqual(t['isEnabled'], 1)
+
+    def test_record_has_all_keys_and_detail_is_json_string_or_null(self):
+        (rec,) = self.backup['records']
+        self.assertEqual(
+            sorted(rec.keys()),
+            ['amount', 'count', 'createdAt', 'detail', 'endedAt', 'id',
+             'isDeleted', 'note', 'side', 'startedAt', 'typeId', 'unit',
+             'updatedAt'])
+        self.assertIsNone(rec['detail'])   # 小便行无 detail 内容
+        self.assertEqual(rec['count'], 2)
+
+    def test_detail_content_preserved_through_json_string(self):
+        rec = self.mig._record('sleep', 1000, 2000, detail={'statedMinutes': 30})
+        self.assertEqual(json.loads(rec['detail']), {'statedMinutes': 30})
+
+    def test_empty_detail_is_null_not_missing(self):
+        rec = self.mig._record('sleep', 1000, 2000, detail={})
+        self.assertIn('detail', rec)
+        self.assertIsNone(rec['detail'])
 
 
 if __name__ == '__main__':
