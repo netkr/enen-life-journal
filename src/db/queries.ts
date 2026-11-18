@@ -1,5 +1,5 @@
 /**
- * 数据访问层（expo-sqlite 同步 API，调用风格与 expoAdapter.ts 一致）。
+ * 数据访问层（依赖注入：所有函数的第一个参数是 Db，见 src/db/db.ts）。
  *
  * 约定：
  * - 所有 SQL 一律用 `?` 占位符参数化，绝不拼接外部输入；
@@ -10,24 +10,14 @@
  *   splitByLocalDay「含起点、不含终点」约定一致。
  * - 本仓库不使用 DELETE 语句：删除语义一律 UPDATE ... SET is_deleted = 1。
  * - 自然日边界复用 src/logic/duration.ts 的 splitByLocalDay，不另写边界逻辑。
+ * - 本层不持有连接、不 import expo-sqlite：expo 环境的单例 Db 由
+ *   src/db/expoAdapter.ts 的 getDb() 提供，Node 测试用 tests/dbAdapter.node.ts
+ *   的 makeNodeDb 适配 node:sqlite。
  */
-
-import { openDatabaseSync, type SQLiteDatabase, type SQLiteBindValue } from 'expo-sqlite';
 
 import { splitByLocalDay } from '../logic/duration.ts';
-import { DB_FILE_NAME } from './expoAdapter.ts';
+import type { Db } from './db.ts';
 import type { ActivityTypeRow, RecordRow } from './types.ts';
-
-/**
- * 模块内持有连接（与 expoAdapter 的 activeDb 同理，避免每次查询重复开连接）。
- * 首次调用前根布局已跑完 initDatabase()（迁移 + 种子），这里只负责读写。
- */
-let cachedDb: SQLiteDatabase | null = null;
-
-function getDb(): SQLiteDatabase {
-  if (!cachedDb) cachedDb = openDatabaseSync(DB_FILE_NAME);
-  return cachedDb;
-}
 
 /* ---------------------------- 宝宝档案 ---------------------------- */
 
@@ -42,8 +32,8 @@ export interface BabyProfile {
 }
 
 /** 读取宝宝档案；未填过时返回 null */
-export function getBabyProfile(): BabyProfile | null {
-  const row = getDb().getFirstSync<{
+export function getBabyProfile(db: Db): BabyProfile | null {
+  const row = db.get<{
     name: string;
     gender: string | null;
     birthday_date: string | null;
@@ -72,9 +62,9 @@ export interface SaveBabyProfileInput {
 }
 
 /** upsert 单行档案（INSERT ... ON CONFLICT(id) DO UPDATE），updated_at 用当前毫秒 */
-export function saveBabyProfile(profile: SaveBabyProfileInput): void {
+export function saveBabyProfile(db: Db, profile: SaveBabyProfileInput): void {
   const now = Date.now();
-  getDb().runSync(
+  db.run(
     `INSERT INTO baby_profile (
       id, name, gender, birthday_date, birthday_time, avatar_key, note, created_at, updated_at
     ) VALUES (1, ?, ?, ?, NULL, NULL, NULL, ?, ?)
@@ -97,12 +87,15 @@ export interface ListActivityTypesOptions {
 }
 
 /** 列出未软删的活动类型，按 sort_order 升序；过滤子句全部为固定字面量 */
-export function listActivityTypes(opts: ListActivityTypesOptions = {}): ActivityTypeRow[] {
+export function listActivityTypes(
+  db: Db,
+  opts: ListActivityTypesOptions = {},
+): ActivityTypeRow[] {
   const { homeOnly = false, enabledOnly = true } = opts;
   const clauses: string[] = ['is_deleted = 0'];
   if (homeOnly) clauses.push('show_on_home = 1');
   if (enabledOnly) clauses.push('is_enabled = 1');
-  return getDb().getAllSync<ActivityTypeRow>(
+  return db.all<ActivityTypeRow>(
     `SELECT * FROM activity_type WHERE ${clauses.join(' AND ')} ORDER BY sort_order ASC`,
   );
 }
@@ -110,9 +103,9 @@ export function listActivityTypes(opts: ListActivityTypesOptions = {}): Activity
 /* ------------------------------ 记录 ------------------------------ */
 
 /** 读取某类型最近一条未软删记录（按开始时间倒序）；无记录返回 null */
-export function getLatestRecord(typeId: string): RecordRow | null {
+export function getLatestRecord(db: Db, typeId: string): RecordRow | null {
   return (
-    getDb().getFirstSync<RecordRow>(
+    db.get<RecordRow>(
       'SELECT * FROM record WHERE type_id = ? AND is_deleted = 0 ORDER BY started_at DESC, created_at DESC LIMIT 1',
       [typeId],
     ) ?? null
@@ -120,8 +113,8 @@ export function getLatestRecord(typeId: string): RecordRow | null {
 }
 
 /** [fromMs, toMs) 内某类型的未软删记录条数 */
-export function countRecords(typeId: string, fromMs: number, toMs: number): number {
-  const row = getDb().getFirstSync<{ n: number }>(
+export function countRecords(db: Db, typeId: string, fromMs: number, toMs: number): number {
+  const row = db.get<{ n: number }>(
     'SELECT COUNT(*) AS n FROM record WHERE type_id = ? AND is_deleted = 0 AND started_at >= ? AND started_at < ?',
     [typeId, fromMs, toMs],
   );
@@ -129,8 +122,8 @@ export function countRecords(typeId: string, fromMs: number, toMs: number): numb
 }
 
 /** [fromMs, toMs) 内某类型的 amount 合计；无记录 / 全为 null 时返回 0 */
-export function sumAmount(typeId: string, fromMs: number, toMs: number): number {
-  const row = getDb().getFirstSync<{ s: number }>(
+export function sumAmount(db: Db, typeId: string, fromMs: number, toMs: number): number {
+  const row = db.get<{ s: number }>(
     'SELECT COALESCE(SUM(amount), 0) AS s FROM record WHERE type_id = ? AND is_deleted = 0 AND started_at >= ? AND started_at < ?',
     [typeId, fromMs, toMs],
   );
@@ -138,8 +131,8 @@ export function sumAmount(typeId: string, fromMs: number, toMs: number): number 
 }
 
 /** [fromMs, toMs) 内某类型的 count 合计；无记录 / 全为 null 时返回 0 */
-export function sumCount(typeId: string, fromMs: number, toMs: number): number {
-  const row = getDb().getFirstSync<{ s: number }>(
+export function sumCount(db: Db, typeId: string, fromMs: number, toMs: number): number {
+  const row = db.get<{ s: number }>(
     'SELECT COALESCE(SUM(count), 0) AS s FROM record WHERE type_id = ? AND is_deleted = 0 AND started_at >= ? AND started_at < ?',
     [typeId, fromMs, toMs],
   );
@@ -150,8 +143,8 @@ export function sumCount(typeId: string, fromMs: number, toMs: number): number {
  * [fromMs, toMs) 内某类型的时长合计（ended_at - started_at）；
  * 只统计 ended_at 非空的行。
  */
-export function sumDurationMs(typeId: string, fromMs: number, toMs: number): number {
-  const row = getDb().getFirstSync<{ s: number }>(
+export function sumDurationMs(db: Db, typeId: string, fromMs: number, toMs: number): number {
+  const row = db.get<{ s: number }>(
     'SELECT COALESCE(SUM(ended_at - started_at), 0) AS s FROM record WHERE type_id = ? AND is_deleted = 0 AND ended_at IS NOT NULL AND started_at >= ? AND started_at < ?',
     [typeId, fromMs, toMs],
   );
@@ -159,9 +152,9 @@ export function sumDurationMs(typeId: string, fromMs: number, toMs: number): num
 }
 
 /** 唯一一条进行中记录（ended_at IS NULL 且未软删）；没有则返回 null */
-export function getOngoingRecord(): RecordRow | null {
+export function getOngoingRecord(db: Db): RecordRow | null {
   return (
-    getDb().getFirstSync<RecordRow>(
+    db.get<RecordRow>(
       'SELECT * FROM record WHERE ended_at IS NULL AND is_deleted = 0 ORDER BY started_at DESC LIMIT 1',
     ) ?? null
   );
@@ -183,9 +176,9 @@ export interface NewRecordInput {
 }
 
 /** 插入一条未软删记录 */
-export function insertRecord(rec: NewRecordInput): void {
+export function insertRecord(db: Db, rec: NewRecordInput): void {
   const now = Date.now();
-  getDb().runSync(
+  db.run(
     `INSERT INTO record (
       id, type_id, started_at, ended_at, amount, unit, count, side, detail, note,
       created_at, updated_at, is_deleted
@@ -233,9 +226,9 @@ const RECORD_PATCH_COLUMNS: ReadonlyArray<readonly [keyof RecordPatch, string]> 
 ];
 
 /** 按补丁更新记录（SET 列名来自上面的固定白名单，值参数化）；updated_at 总是刷新 */
-export function updateRecord(id: string, patch: RecordPatch): void {
+export function updateRecord(db: Db, id: string, patch: RecordPatch): void {
   const sets: string[] = [];
-  const params: SQLiteBindValue[] = [];
+  const params: unknown[] = [];
   for (const [key, column] of RECORD_PATCH_COLUMNS) {
     if (patch[key] === undefined) continue;
     sets.push(`${column} = ?`);
@@ -244,29 +237,29 @@ export function updateRecord(id: string, patch: RecordPatch): void {
   sets.push('updated_at = ?');
   params.push(Date.now());
   params.push(id);
-  getDb().runSync(`UPDATE record SET ${sets.join(', ')} WHERE id = ?`, params);
+  db.run(`UPDATE record SET ${sets.join(', ')} WHERE id = ?`, params);
 }
 
 /** 软删：UPDATE ... SET is_deleted = 1（本仓库绝不 DELETE） */
-export function softDeleteRecord(id: string): void {
-  getDb().runSync('UPDATE record SET is_deleted = 1, updated_at = ? WHERE id = ?', [
+export function softDeleteRecord(db: Db, id: string): void {
+  db.run('UPDATE record SET is_deleted = 1, updated_at = ? WHERE id = ?', [
     Date.now(),
     id,
   ]);
 }
 
 /** 撤销软删：UPDATE ... SET is_deleted = 0（时间轴撤销条用；同样绝不 DELETE） */
-export function restoreRecord(id: string): void {
-  getDb().runSync('UPDATE record SET is_deleted = 0, updated_at = ? WHERE id = ?', [
+export function restoreRecord(db: Db, id: string): void {
+  db.run('UPDATE record SET is_deleted = 0, updated_at = ? WHERE id = ?', [
     Date.now(),
     id,
   ]);
 }
 
 /** 按 id 读取单个未软删记录；无则返回 null（编辑预填用） */
-export function getRecordById(id: string): RecordRow | null {
+export function getRecordById(db: Db, id: string): RecordRow | null {
   return (
-    getDb().getFirstSync<RecordRow>(
+    db.get<RecordRow>(
       'SELECT * FROM record WHERE id = ? AND is_deleted = 0',
       [id],
     ) ?? null
@@ -277,8 +270,8 @@ export function getRecordById(id: string): RecordRow | null {
  * [fromMs, toMs) 内全部未软删记录（不限类型），started_at 倒序（时间轴分组用：
  * 倒序遍历即天然按日期从近到远分组，日内条目也保持倒序）。
  */
-export function listRecordsBetween(fromMs: number, toMs: number): RecordRow[] {
-  return getDb().getAllSync<RecordRow>(
+export function listRecordsBetween(db: Db, fromMs: number, toMs: number): RecordRow[] {
+  return db.all<RecordRow>(
     'SELECT * FROM record WHERE is_deleted = 0 AND started_at >= ? AND started_at < ? ORDER BY started_at DESC, created_at DESC',
     [fromMs, toMs],
   );
@@ -287,9 +280,9 @@ export function listRecordsBetween(fromMs: number, toMs: number): RecordRow[] {
 /* --------------------------- 统计汇总 --------------------------- */
 
 /** 按 id 读取单个未软删活动类型；无则返回 null（快捷录入弹窗用） */
-export function getActivityType(id: string): ActivityTypeRow | null {
+export function getActivityType(db: Db, id: string): ActivityTypeRow | null {
   return (
-    getDb().getFirstSync<ActivityTypeRow>(
+    db.get<ActivityTypeRow>(
       'SELECT * FROM activity_type WHERE id = ? AND is_deleted = 0',
       [id],
     ) ?? null
@@ -321,6 +314,7 @@ const DAY_MS = 86_400_000;
  * 自然日边界由 src/logic/duration.ts 的 splitByLocalDay 计算。
  */
 export function getTypeSummaries(
+  db: Db,
   types: ReadonlyArray<{ id: string }>,
   nowMs: number,
 ): TypeSummary[] {
@@ -336,11 +330,11 @@ export function getTypeSummaries(
 
   return types.map((t) => ({
     typeId: t.id,
-    lastRecord: getLatestRecord(t.id),
-    todayCount: countRecords(t.id, dayStart, todayTo),
-    todayAmount: sumAmount(t.id, dayStart, todayTo),
-    last24hCount: countRecords(t.id, from24h, to24h),
-    last24hAmount: sumAmount(t.id, from24h, to24h),
+    lastRecord: getLatestRecord(db, t.id),
+    todayCount: countRecords(db, t.id, dayStart, todayTo),
+    todayAmount: sumAmount(db, t.id, dayStart, todayTo),
+    last24hCount: countRecords(db, t.id, from24h, to24h),
+    last24hAmount: sumAmount(db, t.id, from24h, to24h),
   }));
 }
 
@@ -351,8 +345,8 @@ export function getTypeSummaries(
  * IN 列表的三个类型 id 是代码内固定字面量（与 seed.ts 的 growth 组一致），
  * 经 ? 占位符参数化传入，不做任何拼接。
  */
-export function listGrowthMeasurements(): RecordRow[] {
-  return getDb().getAllSync<RecordRow>(
+export function listGrowthMeasurements(db: Db): RecordRow[] {
+  return db.all<RecordRow>(
     'SELECT * FROM record WHERE is_deleted = 0 AND type_id IN (?, ?, ?) ORDER BY started_at ASC, created_at ASC',
     ['weight', 'height', 'head_circumference'],
   );

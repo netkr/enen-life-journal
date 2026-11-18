@@ -17,6 +17,16 @@
 # asserted (three curve tabs + point count); because SVG curves never enter the
 # a11y tree, the five WHO reference lines + the data point are proven by PIXEL
 # statistics over a raw screencap bounded to the growth-chart view.
+# M4a additions: the mine page gains a 数据（导出 / 导入）entry; the data page
+# exports a full JSON backup whose record count is asserted AGAINST the mine
+# page's 记录 N text parsed in [7] plus the exactly-3 records this script writes
+# after that point ([9] formula, [10] sleep timer, [11c] weight — never merely
+# non-zero), exports all-type CSVs as a zip (>= 23 files asserted, the fixed
+# all-types output), and imports a SYNTHETIC 2-record backup pushed to
+# /sdcard/Download (never real data): DocumentsUI is driven by dump-parsed taps
+# (file row + the merge-semantics Alert) and 新增 2 条 is asserted; if the
+# system picker cannot be driven reliably the script falls back to asserting
+# the picker opened and says so in the PASS line.
 #
 # Usage: scripts/smoke-android.sh [serial]   (default serial: emulator-5554)
 # Env overrides: ADB_BIN
@@ -489,6 +499,22 @@ if [ "$assert_fail" -ne 0 ]; then
   exit 1
 fi
 echo "      db-user-version contains v1, db-activity-types contains 23: OK"
+
+# Independent record-count source for the M4a data-page asserts ([11e]): parse
+# 记录 N from db-record-count NOW. Exactly 3 more record ROWS are written after
+# this point by the script itself ([9] formula +1, [10] sleep timer +1, [11c]
+# weight +1; the [11b] edit/delete/undo steps change values, not row counts, and
+# the soft-deleted row is restored), so the data page's JSON export must report
+# base+3 — a parsed number, never just "non-zero". COUNT(*) counts soft-deleted
+# rows too, which matches buildBackup's SELECT * FROM record on purpose.
+mine_record_text="$(text_of_testid db-record-count || true)"
+mine_record_base="$(sed -E -n 's/^记录 ([0-9]+)$/\1/p' <<<"$mine_record_text")"
+if [ -z "$mine_record_base" ]; then
+  echo "FAIL: cannot parse 记录 N from db-record-count (text: '$mine_record_text')" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      db-record-count '$mine_record_text' parsed (base=$mine_record_base): OK"
 
 # switch back to the 首页 tab and re-dump, so the home steps parse fresh bounds
 home_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*首页' | head -1)"
@@ -1651,6 +1677,282 @@ if ! assert_testid_exists "$ui_xml" home-hero; then
 fi
 echo "      growth-back -> home: OK"
 
+# --- [11e/13] data page (M4a): mine entry -> export JSON/CSV -> import 2-record backup ---
+# The system share sheet is another app's window: while it is focused the dump
+# contains no app nodes, so the export result testID disappears. Dismiss it with
+# BACK only when the result is NOT visible — BACK is harmful when no sheet
+# appeared (it would pop /data itself), hence the state-aware detection first.
+#
+# set -e note: every grep-based extraction below can legitimately find nothing
+# (picker on another root, share sheet up, ...), and under `set -euo pipefail`
+# a failing pipeline inside $( ) kills the script SILENTLY — so each of those
+# substitutions ends in `|| true` and emptiness is then handled by explicit
+# checks that print a real FAIL message.
+dismiss_share_sheet_if_up() {
+  local result_id="$1" xml
+  xml=""
+  if "$adb_bin" -s "$serial" shell "rm -f $DEVICE_XML; uiautomator dump $DEVICE_XML && test -s $DEVICE_XML" >/dev/null 2>&1; then
+    xml="$("$adb_bin" -s "$serial" shell cat "$DEVICE_XML" | tr -d '\r')"
+  fi
+  if grep -q "resource-id=\"$result_id\"" <<<"$xml"; then
+    echo "      $result_id already visible (no share sheet in front) - no BACK sent"
+    return 0
+  fi
+  echo "      $result_id not visible -> share sheet likely focused, sending BACK ..."
+  "$adb_bin" -s "$serial" shell input keyevent 4
+  sleep 1
+}
+
+# tap that reports instead of dying silently under set -e (tap_testid returns 1
+# when the testID is missing from the dump)
+tap_testid_or_fail() {
+  if ! tap_testid "$1"; then
+    echo "FAIL: cannot tap testID '$1' (missing from the current dump)" >&2
+    dump_fail_summary "$ui_xml"
+    return 1
+  fi
+}
+
+echo "[11e/13] data page: mine-data-link -> /data (export json/csv + import) ..."
+expected_export_records=$((mine_record_base + 3))
+echo "      expected JSON record count: $expected_export_records (mine base $mine_record_base + 3 from [9]/[10]/[11c])"
+
+# [11d] ended on home; switch to the 我的 tab (same content-desc pattern as [7]).
+if ! fresh_dump; then
+  exit 1
+fi
+mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*我的' | head -1 || true)"
+if [ -z "$mine_node" ]; then
+  echo "FAIL: 我的 tab node not found in dump" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+mine_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$mine_node")"
+read -r tap_x1 tap_y1 tap_x2 tap_y2 <<<"$mine_bounds"
+tap_x=$(( (tap_x1 + tap_x2) / 2 ))
+tap_y=$(( (tap_y1 + tap_y2) / 2 ))
+echo "      tapping 我的 tab at (${tap_x}, ${tap_y}) ..."
+"$adb_bin" -s "$serial" shell input tap "$tap_x" "$tap_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" mine-data-link; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      mine-data-link present: OK"
+tap_testid_or_fail mine-data-link || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" data-screen; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      data-screen present: OK"
+
+# status-bar guard: data page (reminder bar + two cards, at rest)
+if ! assert_no_clickable_in_status_bar "data"; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+
+# --- export JSON: the result number must equal the DB record count ---
+tap_testid_or_fail export-json || exit 1
+sleep 3
+dismiss_share_sheet_if_up export-json-result
+if ! fresh_dump; then
+  exit 1
+fi
+json_result_text="$(text_of_testid export-json-result || true)"
+json_n="$(sed -E -n 's/^已生成备份：([0-9]+) 条记录.*/\1/p' <<<"$json_result_text")"
+if [ -z "$json_n" ]; then
+  echo "FAIL: export-json-result '$json_result_text' does not match 已生成备份：N 条记录 · X KB" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if [ "$json_n" -ne "$expected_export_records" ]; then
+  echo "FAIL: export-json-result reports $json_n records, expected $expected_export_records (mine db-record-count base $mine_record_base + 3 records written by [9]/[10]/[11c])" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      export-json-result '$json_result_text' == mine base($mine_record_base)+3: OK"
+
+# --- export CSV: fixed all-types output, one file per type (23 seeded types) ---
+tap_testid_or_fail export-csv || exit 1
+sleep 3
+dismiss_share_sheet_if_up export-csv-result
+if ! fresh_dump; then
+  exit 1
+fi
+csv_result_text="$(text_of_testid export-csv-result || true)"
+csv_n="$(sed -E -n 's/^已生成 CSV：([0-9]+) 个文件.*/\1/p' <<<"$csv_result_text")"
+if [ -z "$csv_n" ]; then
+  echo "FAIL: export-csv-result '$csv_result_text' does not match 已生成 CSV：N 个文件 · X KB" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if [ "$csv_n" -lt 23 ]; then
+  echo "FAIL: export-csv-result reports $csv_n files, expected >= 23 (fixed output covers all 23 seeded types)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      export-csv-result '$csv_result_text' ($csv_n >= 23): OK"
+
+# --- import JSON: push a SYNTHETIC minimal valid 2-record backup (never real
+# data from migration-out/), open the picker via import-json, drive DocumentsUI
+# with dump-parsed taps, confirm the merge-semantics Alert, assert 新增 2 条. ---
+import_json="$OUT_DIR/enen-smoke-import.json"
+cat > "$import_json" <<'JSON'
+{
+  "format": "enen-life-journal-backup",
+  "schemaVersion": 1,
+  "exportedAt": "2026-01-15T00:00:00.000Z",
+  "appVersion": "smoke",
+  "baby": null,
+  "activityTypes": [],
+  "records": [
+    {
+      "id": "smoke-imp-1", "typeId": "formula", "startedAt": 1768435200000,
+      "endedAt": null, "amount": 55, "unit": "ml", "count": null, "side": null,
+      "detail": null, "note": "smoke import A", "createdAt": 1768435200000,
+      "updatedAt": 1768435200000, "isDeleted": 0
+    },
+    {
+      "id": "smoke-imp-2", "typeId": "water", "startedAt": 1768435260000,
+      "endedAt": null, "amount": 30, "unit": "ml", "count": null, "side": null,
+      "detail": null, "note": "smoke import B", "createdAt": 1768435260000,
+      "updatedAt": 1768435260000, "isDeleted": 0
+    }
+  ],
+  "reminders": [],
+  "settings": []
+}
+JSON
+"$adb_bin" -s "$serial" push "$import_json" /sdcard/Download/enen-smoke-import.json >/dev/null
+echo "      pushed synthetic 2-record backup -> /sdcard/Download/enen-smoke-import.json (no real data)"
+
+tap_testid_or_fail import-json || exit 1
+sleep 4
+if ! fresh_dump; then
+  exit 1
+fi
+import_automated=0
+picker_open=0
+picked_file=0
+drawer_opened=0
+for attempt in 1 2 3 4; do
+  if printf '%s\n' "$ui_xml" | grep -qE 'package="(com\.android\.documentsui|com\.google\.android\.documentsui)"'; then
+    picker_open=1
+  fi
+  # Tap the file's ROW, not its preview: on this DocumentsUI image each file is
+  # a CardView tile whose small clickable "Preview the file <name>" overlay
+  # (top-right) does NOT return the file — the tile's android:id/title TextView
+  # (inside the clickable item_root card) is the reliable target. Match the
+  # title line first; fall back to any non-preview node carrying the name.
+  file_line="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep 'resource-id="android:id/title"' | grep -F 'enen-smoke-import.json' | head -1 || true)"
+  if [ -z "$file_line" ]; then
+    file_line="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -F 'enen-smoke-import.json' | grep -v 'preview_icon' | head -1 || true)"
+  fi
+  file_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$file_line")"
+  if [ -n "$file_bounds" ]; then
+    read -r fx1 fy1 fx2 fy2 <<<"$file_bounds"
+    file_x=$(( (fx1 + fx2) / 2 ))
+    file_y=$(( (fy1 + fy2) / 2 ))
+    echo "      tapping enen-smoke-import.json row at ($file_x, $file_y) (attempt $attempt) ..."
+    "$adb_bin" -s "$serial" shell input tap "$file_x" "$file_y"
+    picked_file=1
+    break
+  fi
+  # Open the roots drawer once (Show roots = the hamburger), then pick the
+  # Downloads root — the picker usually opens on Recents, where a freshly
+  # pushed non-media file does NOT appear.
+  if [ "$drawer_opened" -eq 0 ]; then
+    roots_line="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*Show roots[^"]*"' | head -1 || true)"
+    roots_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$roots_line")"
+    if [ -n "$roots_bounds" ]; then
+      read -r ox1 oy1 ox2 oy2 <<<"$roots_bounds"
+      echo "      opening the roots drawer at ($(( (ox1 + ox2) / 2 )), $(( (oy1 + oy2) / 2 ))) (attempt $attempt) ..."
+      "$adb_bin" -s "$serial" shell input tap $(( (ox1 + ox2) / 2 )) $(( (oy1 + oy2) / 2 ))
+      drawer_opened=1
+      sleep 2
+      if ! fresh_dump; then
+        exit 1
+      fi
+    fi
+  fi
+  downloads_line="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E '(text|content-desc)="[^"]*(Downloads|下载)[^"]*"' | head -1 || true)"
+  dl_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$downloads_line")"
+  if [ -n "$dl_bounds" ]; then
+    read -r dx1 dy1 dx2 dy2 <<<"$dl_bounds"
+    echo "      navigating to Downloads at ($(( (dx1 + dx2) / 2 )), $(( (dy1 + dy2) / 2 ))) (attempt $attempt) ..."
+    "$adb_bin" -s "$serial" shell input tap $(( (dx1 + dx2) / 2 )) $(( (dy1 + dy2) / 2 ))
+    sleep 2
+  fi
+  sleep 1
+  if ! fresh_dump; then
+    exit 1
+  fi
+done
+
+if [ "$picked_file" -eq 1 ]; then
+  # The picker resolves -> the app copies/reads the file -> strict parse passes
+  # -> the merge-semantics Alert (native dialog) must be up with 确认导入.
+  sleep 4
+  if ! fresh_dump; then
+    exit 1
+  fi
+  confirm_line="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -F 'text="确认导入"' | head -1 || true)"
+  if [ -z "$confirm_line" ]; then
+    echo "FAIL: merge-confirm Alert (确认导入) not found in the dump after picking the file" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  confirm_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$confirm_line")"
+  read -r cx1 cy1 cx2 cy2 <<<"$confirm_bounds"
+  confirm_x=$(( (cx1 + cx2) / 2 ))
+  confirm_y=$(( (cy1 + cy2) / 2 ))
+  echo "      tapping 确认导入 at ($confirm_x, $confirm_y) ..."
+  "$adb_bin" -s "$serial" shell input tap "$confirm_x" "$confirm_y"
+  sleep 3
+  if ! fresh_dump; then
+    exit 1
+  fi
+  if ! assert_testid_text "$ui_xml" import-result "新增 2 条"; then
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  import_automated=1
+  echo "      import-result contains 新增 2 条 (synthetic backup merged by id): OK"
+elif [ "$picker_open" -eq 1 ]; then
+  # Task-specified fallback: the system picker cannot be driven reliably on this
+  # image. The picker WAS opened (DocumentsUI package seen in the dump above) —
+  # assert that fact, close it, and let tests/backup.test.ts carry the import
+  # round-trip correctness (the PASS line reports the fallback honestly).
+  echo "NOTE: DocumentsUI opened but the pushed file could not be tapped reliably (see dump evidence above)."
+  echo "      Fallback: picker-open asserted; import correctness covered by tests/backup.test.ts."
+  "$adb_bin" -s "$serial" shell input keyevent 4
+  sleep 2
+else
+  echo "FAIL: import-json did not open the system file picker (no DocumentsUI nodes in dump)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+
+# Visual evidence: the data page with all three buttons and the result numbers.
+shot_data="$OUT_DIR/data-page-$(date +%Y%m%d-%H%M%S).png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-data.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-data.png "$shot_data" >/dev/null
+echo "      data page evidence: $shot_data"
+
+if [ "$import_automated" -eq 1 ]; then
+  import_note="automated (import-result 新增 2 条 asserted)"
+else
+  import_note="picker NOT reliably automated - picker-open asserted, import correctness covered by tests/backup.test.ts"
+fi
+
 # --- [12/13] crash / ANR check in logcat (snapshot before exit) ---
 # Pattern is intentionally narrower than 'FATAL|AndroidRuntime|ANR|Force finishing':
 #  - our own adb shell tools (uiautomator/am/dumpsys) emit benign D/I 'AndroidRuntime'
@@ -1677,4 +1979,4 @@ if [ -n "$fail_reason" ]; then
   exit 1
 fi
 
-echo "PASS: install/launch/onboarding-or-state-aware/hero+age/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot"
+echo "PASS: install/launch/onboarding-or-state-aware/hero+age/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot"

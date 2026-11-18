@@ -27,6 +27,7 @@ import {
 
 import { DetailField } from '../../src/components/RecordFormFields.tsx';
 import { detailLabel, parseInputSchema } from '../../src/components/recordSchema.ts';
+import { getDb } from '../../src/db/expoAdapter.ts';
 import { getActivityType, getRecordById, updateRecord } from '../../src/db/queries.ts';
 import type { ActivityTypeRow, RecordRow } from '../../src/db/types.ts';
 import { fmtNum } from '../../src/logic/format.ts';
@@ -73,7 +74,7 @@ export default function RecordModal() {
   const [type] = useState<ActivityTypeRow | null>(() => {
     if (typeId === undefined) return null;
     try {
-      return getActivityType(typeId);
+      return getActivityType(getDb(), typeId);
     } catch {
       return null;
     }
@@ -83,7 +84,7 @@ export default function RecordModal() {
   const [existing] = useState<RecordRow | null>(() => {
     if (recordId === undefined) return null;
     try {
-      return getRecordById(recordId);
+      return getRecordById(getDb(), recordId);
     } catch {
       return null;
     }
@@ -231,7 +232,7 @@ export default function RecordModal() {
     try {
       if (isEdit && recordId !== undefined) {
         // 编辑：走 updateRecord（updated_at 由查询层刷新），不走 insert
-        updateRecord(recordId, payload);
+        updateRecord(getDb(), recordId, payload);
         useAppStore.getState().refresh();
       } else {
         addRecord(payload);

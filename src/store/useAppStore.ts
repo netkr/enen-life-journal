@@ -7,6 +7,7 @@
 
 import { create } from 'zustand';
 
+import { getDb } from '../db/expoAdapter.ts';
 import {
   getBabyProfile,
   getOngoingRecord,
@@ -105,13 +106,14 @@ function newRecordId(): string {
 
 /** 从库读取首页所需的一屏数据（同步查询） */
 function loadFromDb(): Pick<AppState, 'baby' | 'homeTypes' | 'summaries' | 'ongoing'> {
-  const baby = getBabyProfile();
-  const homeTypes = listActivityTypes({ homeOnly: true, enabledOnly: true });
+  const db = getDb();
+  const baby = getBabyProfile(db);
+  const homeTypes = listActivityTypes(db, { homeOnly: true, enabledOnly: true });
   return {
     baby,
     homeTypes,
-    summaries: getTypeSummaries(homeTypes, Date.now()),
-    ongoing: getOngoingRecord(),
+    summaries: getTypeSummaries(db, homeTypes, Date.now()),
+    ongoing: getOngoingRecord(db),
   };
 }
 
@@ -145,26 +147,26 @@ export const useAppStore = create<AppState>()((set) => ({
   },
 
   saveBaby: (profile) => {
-    saveBabyProfile(profile);
+    saveBabyProfile(getDb(), profile);
     useAppStore.getState().refresh();
   },
 
   addRecord: (rec) => {
-    insertRecord({ ...rec, id: newRecordId() });
+    insertRecord(getDb(), { ...rec, id: newRecordId() });
     useAppStore.getState().refresh();
   },
 
   stopOngoing: () => {
     const ongoing = useAppStore.getState().ongoing;
     if (ongoing === null) return;
-    updateRecord(ongoing.id, { endedAt: Date.now() });
+    updateRecord(getDb(), ongoing.id, { endedAt: Date.now() });
     useAppStore.getState().refresh();
   },
 
   startTiming: (typeId) => {
     // 同一时刻只允许一条未结束记录（PRD §6）；已有进行中时不写库，交由 UI 弹确认
     if (useAppStore.getState().ongoing !== null) return false;
-    insertRecord({
+    insertRecord(getDb(), {
       id: newRecordId(),
       typeId,
       startedAt: Date.now(),
@@ -183,8 +185,9 @@ export const useAppStore = create<AppState>()((set) => ({
   loadTimeline: () => {
     try {
       // 名称/图标取自全部未软删类型（含未启用：时间轴要能显示历史记录的类型名）
-      const timelineTypes = listActivityTypes({ enabledOnly: false });
-      const records = listRecordsBetween(0, Number.MAX_SAFE_INTEGER);
+      const db = getDb();
+      const timelineTypes = listActivityTypes(db, { enabledOnly: false });
+      const records = listRecordsBetween(db, 0, Number.MAX_SAFE_INTEGER);
       // SQL 已按 started_at 倒序：顺序遍历即得到「日期倒序、日内倒序」的分组
       const timelineDays: TimelineDay[] = [];
       let current: TimelineDay | null = null;
@@ -205,7 +208,7 @@ export const useAppStore = create<AppState>()((set) => ({
 
   deleteRecord: (id) => {
     try {
-      softDeleteRecord(id);
+      softDeleteRecord(getDb(), id);
       clearUndoTimer();
       undoTimer = setTimeout(() => {
         undoTimer = null;
@@ -224,7 +227,7 @@ export const useAppStore = create<AppState>()((set) => ({
     if (id === null) return;
     clearUndoTimer();
     try {
-      restoreRecord(id);
+      restoreRecord(getDb(), id);
       set({ undoId: null });
       useAppStore.getState().loadTimeline();
       useAppStore.getState().refresh();
@@ -236,7 +239,8 @@ export const useAppStore = create<AppState>()((set) => ({
   loadGrowth: () => {
     try {
       // baby 一并重读：在档案页设置性别/生日后返回生长曲线页，立即生效
-      set({ baby: getBabyProfile(), growthRecords: listGrowthMeasurements(), error: null });
+      const db = getDb();
+      set({ baby: getBabyProfile(db), growthRecords: listGrowthMeasurements(db), error: null });
     } catch (e) {
       set({ error: errorMessage(e) });
     }

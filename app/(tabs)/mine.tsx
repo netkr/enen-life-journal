@@ -4,8 +4,9 @@
  * 由 smoke-android.sh 通过 uiautomator 读取 testID 断言。
  */
 
+import { router } from 'expo-router';
 import { useMemo } from 'react';
-import { StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getDbStatus, type DbStatus } from '../../src/db/expoAdapter.ts';
@@ -56,6 +57,14 @@ export default function MineScreen() {
           <Text style={[styles.row, { color: tokens.primary }]}>{status.error}</Text>
         )}
       </View>
+
+      {/* 数据管理入口（M4a）：导出 JSON / CSV zip、导入 JSON */}
+      <Pressable
+        testID="mine-data-link"
+        style={[styles.linkRow, { backgroundColor: tokens.surface, borderColor: tokens.border }]}
+        onPress={() => router.push('/data')}>
+        <Text style={[styles.linkText, { color: tokens.primary }]}>数据（导出 / 导入）</Text>
+      </Pressable>
     </View>
   );
 }
@@ -81,6 +90,15 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
   },
   row: {
+    fontSize: fontSize.lg,
+  },
+  linkRow: {
+    alignItems: 'center',
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: spacing.lg,
+  },
+  linkText: {
     fontSize: fontSize.lg,
   },
 });

@@ -91,6 +91,8 @@ export default function RootLayout() {
         <Stack.Screen name="growth" options={{ headerShown: false }} />
         {/* 全部活动（M3a）：身高/体重/头围等非首页类型的录入入口，页面自绘头部 */}
         <Stack.Screen name="all-activities" options={{ headerShown: false }} />
+        {/* 数据管理（M4a）：导出 JSON / CSV zip、导入 JSON（按 id 合并），页面自绘头部 */}
+        <Stack.Screen name="data" options={{ headerShown: false }} />
       </Stack>
       {coveringForOnboarding && (
         <View

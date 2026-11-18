@@ -14,6 +14,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'r
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { iconNameFor } from '../src/components/iconMap.ts';
+import { getDb } from '../src/db/expoAdapter.ts';
 import { listActivityTypes } from '../src/db/queries.ts';
 import type { ActivityTypeRow } from '../src/db/types.ts';
 import { fontSize, fontWeight, getTokens, groupColor, radius, spacing } from '../src/theme/tokens.ts';
@@ -24,7 +25,7 @@ export default function AllActivitiesScreen() {
   // 根布局保证进入任何路由前 DB 已初始化；首帧同步读一次，聚焦时重读
   const [types, setTypes] = useState<ActivityTypeRow[]>(() => {
     try {
-      return listActivityTypes();
+      return listActivityTypes(getDb());
     } catch {
       return [];
     }
@@ -33,7 +34,7 @@ export default function AllActivitiesScreen() {
   useFocusEffect(
     useCallback(() => {
       try {
-        setTypes(listActivityTypes());
+        setTypes(listActivityTypes(getDb()));
       } catch {
         // 读取失败保留现有列表（首帧已兜底为空数组），错误由根布局的全局 error 呈现
       }
