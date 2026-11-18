@@ -158,6 +158,63 @@ export function clampToY(
   return { y: value, state: 'in' };
 }
 
+/**
+ * 纵轴刻度：在 [min, max] 内取「整齐步长」的等距刻度（同时是网格线位置）。
+ *
+ * 步长从 1/2/2.5/5×10ⁿ 里选「刻度数最接近 5」的一档；同距取更粗的一档。
+ * 纯 1/2/5×10ⁿ 档位在部分跨度上会在「过密 / 过疏」间跳变（如体重-年龄
+ * 0~19 月的跨度 13.0：步长 2 → 7 条、步长 5 → 2 条），2.5 半档补上这个空隙
+ * （2.5/5/7.5/… 对 1 位小数的体重 / 头围数据仍是整齐值）。
+ * 刻度只落在范围内（域边缘不硬凑成刻度）；标签按数据精度保留 1 位小数。
+ */
+export function yTicksFor(min: number, max: number): number[] {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) {
+    throw new Error(`yTicksFor: 非法范围 [${min}, ${max}]`);
+  }
+  const hiExp = Math.floor(Math.log10(max - min));
+  let best: number[] = [];
+  let bestDist = Number.POSITIVE_INFINITY;
+  // 从粗到细遍历：配合严格小于的比较，同距时保留更粗（刻度更少）的一档
+  for (let exp = hiExp + 1; exp >= hiExp - 3; exp--) {
+    for (const mant of [5, 2.5, 2, 1]) {
+      const step = mant * 10 ** exp;
+      const first = Math.ceil(min / step - 1e-9);
+      const last = Math.floor(max / step + 1e-9);
+      if (last < first) continue;
+      const count = last - first + 1;
+      if (count < 2) continue;
+      const dist = Math.abs(count - 5);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = [];
+        for (let i = first; i <= last; i++) best.push(Math.round(i * step * 1e6) / 1e6);
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * 横轴刻度：整齐步长（1/2/3/6/12 月）从 0 起等距铺开、覆盖到 xMax 附近。
+ * 不把 xMax 硬凑成末刻度——那会让最后一格间距与前面不等（实测截图里
+ * 0/4/8/12/16/19 的 19 就是这么来的）；末刻度取 ≤ xMax 的最大整步倍数。
+ */
+export function xTicksFor(xMax: number): number[] {
+  if (!Number.isInteger(xMax) || xMax < 1) {
+    throw new Error(`xTicksFor: 非法横轴上限 ${xMax}`);
+  }
+  let step = 12;
+  for (const s of [1, 2, 3, 6, 12]) {
+    if (Math.floor(xMax / s) <= 6) {
+      step = s;
+      break;
+    }
+  }
+  const ticks: number[] = [];
+  for (let m = 0; m <= xMax; m += step) ticks.push(m);
+  return ticks;
+}
+
 /** 图表几何（纯数据，页面与图表组件共享，避免两处各算一套） */
 export interface ChartGeometry {
   /** 横轴上限（月） */

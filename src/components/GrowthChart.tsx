@@ -2,6 +2,9 @@
  * 生长曲线图（M3a）：react-native-svg 自绘。
  *
  * - 横轴 = 月龄 0..xMax（按当前指标测量点的范围裁剪），纵轴 = 指标值；
+ *   纵轴画整齐步长的等距刻度与淡网格线（用 border token），横轴刻度等距
+ *   （不拿最大值硬凑末刻度）；步长与刻度值由 growthModel 的
+ *   yTicksFor / xTicksFor 决定（纯函数，tests/growth.test.ts 有单测）；
  * - 5 条参考线 P3/P15/P50/P85/P97（PERCENTILE_LINES 顺序），固定配色、
  *   色相彼此明显拉开；P50 用主玫瑰色实线最醒目，其余为细虚线；
  *   身高-年龄在 24 月处按官方台阶出现一个向下的折点（躺卧身长 → 站立身高），
@@ -28,6 +31,8 @@ import {
   clampToY,
   type ChartGeometry,
   type GrowthPoint,
+  xTicksFor,
+  yTicksFor,
 } from './growthModel.ts';
 import { getTokens, spacing } from '../theme/tokens.ts';
 
@@ -46,11 +51,6 @@ const P50_INDEX = 2;
 const POINT_COLOR = '#FFB020';
 /** 超出范围的测量点：灰色空心三角（与正常点形状、颜色都不同） */
 const OUT_OF_RANGE_COLOR = '#9CA3AF';
-
-/** 纵轴刻度文案：整数原样，小数保留一位 */
-function axisNum(n: number): string {
-  return Number.isInteger(n) ? String(n) : n.toFixed(1);
-}
 
 export function GrowthChart({
   indicator,
@@ -98,11 +98,11 @@ export function GrowthChart({
     samples.map((row, i) => `${xOf(i)},${yOf(row[li]).toFixed(2)}`).join(' '),
   );
 
-  // 横轴刻度：约 6 个标签
-  const step = Math.max(1, Math.ceil(xMax / 6));
-  const xTicks: number[] = [];
-  for (let m = 0; m < xMax; m += step) xTicks.push(m);
-  if (xTicks[xTicks.length - 1] !== xMax) xTicks.push(xMax);
+  // 横轴刻度：整齐步长（1/2/3/6/12 月）等距铺开，不拿 xMax 硬凑末刻度
+  const xTicks = xTicksFor(xMax);
+  // 纵轴刻度：范围内整齐步长的等距刻度，同时是淡网格线的位置
+  //（原先只有上下两个端点标签，中间无数值可读）
+  const yTicks = yTicksFor(yDomain.min, yDomain.max);
 
   const lineLabel = (li: number) => {
     const lastV = samples[samples.length - 1][li];
@@ -147,13 +147,31 @@ export function GrowthChart({
           </SvgText>
         ))}
 
-        {/* 纵轴刻度：上/下界（P97max+边距 / P3min−边距） */}
-        <SvgText x={plotLeft - 6} y={plotTop + 10} fill={tokens.textSecondary} fontSize={10} textAnchor="end">
-          {axisNum(Math.round(yDomain.max * 10) / 10)}
-        </SvgText>
-        <SvgText x={plotLeft - 6} y={plotBottom} fill={tokens.textSecondary} fontSize={10} textAnchor="end">
-          {axisNum(Math.round(yDomain.min * 10) / 10)}
-        </SvgText>
+        {/* 纵轴网格线 + 刻度标签：位置来自 yTicksFor（整齐步长、等距）。
+            网格线用 border token（远淡于五条参考线，不抢视觉焦点），
+            标签按数据精度保留 1 位小数（体重 / 头围 / 身高均为 1 位） */}
+        {yTicks.map((v) => (
+          <Line
+            key={`grid-${v}`}
+            x1={plotLeft}
+            y1={yOf(v)}
+            x2={plotRight}
+            y2={yOf(v)}
+            stroke={tokens.border}
+            strokeWidth={1}
+          />
+        ))}
+        {yTicks.map((v) => (
+          <SvgText
+            key={`ylabel-${v}`}
+            x={plotLeft - 6}
+            y={yOf(v) + 3.5}
+            fill={tokens.textSecondary}
+            fontSize={10}
+            textAnchor="end">
+            {v.toFixed(1)}
+          </SvgText>
+        ))}
 
         {/* 横轴刻度（月龄）+ 轴标题 */}
         {xTicks.map((m) => (

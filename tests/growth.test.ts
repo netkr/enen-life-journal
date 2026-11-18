@@ -9,7 +9,9 @@ import {
   pointDetailText,
   sexOfGender,
   xMaxFor,
+  xTicksFor,
   yDomainFor,
+  yTicksFor,
   measurementAge,
   type GrowthPoint,
 } from '../src/components/growthModel.ts';
@@ -185,4 +187,56 @@ test('pointDetailText：数值 + 单位 + 百分位 + 月龄；越界标注「�
   assert.ok(outText.includes('30 kg') && outText.includes('超出参考范围'));
   const noUnit = pointDetailText({ ...base, unit: null }, '体重', '5个月', 'in');
   assert.ok(!noUnit.includes('undefined') && noUnit.startsWith('体重 9.5 ·'));
+});
+
+// ------------------------------------------------------------ 坐标轴刻度
+
+test('yTicksFor：体重 0~19 月实测域 → 步长 2.5 的 5 条等距刻度，全部落在范围内', () => {
+  // 域来自 computeChartGeometry（weight_for_age/boy，xMax=19）：
+  // P3~P97 包络 + 8% 边距 = [1.608, 14.641]
+  const ticks = yTicksFor(1.608, 14.641);
+  assert.deepEqual(ticks, [2.5, 5, 7.5, 10, 12.5]);
+  const step = ticks[1] - ticks[0];
+  for (let i = 1; i < ticks.length; i++) {
+    assert.ok(Math.abs(ticks[i] - ticks[i - 1] - step) < 1e-9, '刻度必须等距');
+  }
+  assert.ok(ticks[0] >= 1.608 && ticks[ticks.length - 1] <= 14.641);
+});
+
+test('yTicksFor：身高 0~19 月实测域 → 步长 10；头围 0~12 月同距取更粗档', () => {
+  // 身高（xMax=19，域 [42.956, 91.792]）：步长 10 → 5 条
+  assert.deepEqual(yTicksFor(42.956, 91.792), [50, 60, 70, 80, 90]);
+  // 头围（xMax=12，域 [30.760, 49.795]）：步长 5 → 3 条与步长 2.5 → 7 条
+  // 距目标 5 等距，取更粗的一档（3 条，避免 7 条网格线过密）
+  assert.deepEqual(yTicksFor(30.76, 49.795), [35, 40, 45]);
+});
+
+test('yTicksFor：非法范围抛错（与 yDomainFor 一致的防御）', () => {
+  assert.throws(() => yTicksFor(5, 5));
+  assert.throws(() => yTicksFor(6, 5));
+  assert.throws(() => yTicksFor(NaN, 10));
+});
+
+test('xTicksFor：整齐步长等距铺开，不拿 xMax 硬凑末刻度', () => {
+  // 19 月（冒烟场景）：步长 3 → 0..18，最后一格不再出现 16→19 的窄格
+  assert.deepEqual(xTicksFor(19), [0, 3, 6, 9, 12, 15, 18]);
+  // 12 月（默认域）：步长 2 → 全覆盖到末刻度
+  assert.deepEqual(xTicksFor(12), [0, 2, 4, 6, 8, 10, 12]);
+  assert.deepEqual(xTicksFor(6), [0, 1, 2, 3, 4, 5, 6]);
+  // 60 月：步长 12
+  assert.deepEqual(xTicksFor(60), [0, 12, 24, 36, 48, 60]);
+  // 7 月：末刻度取 ≤ xMax 的最大整步倍数（不硬凑出 0/2/4/6/7 的窄格）
+  assert.deepEqual(xTicksFor(7), [0, 2, 4, 6]);
+  for (const xMax of [6, 7, 9, 12, 19, 24, 60]) {
+    const ticks = xTicksFor(xMax);
+    const step = ticks[1] - ticks[0];
+    for (let i = 1; i < ticks.length; i++) {
+      assert.equal(ticks[i] - ticks[i - 1], step, '横轴刻度必须等距');
+    }
+    assert.ok(ticks[0] === 0, '横轴从 0 起');
+    assert.ok(ticks[ticks.length - 1] <= xMax, '末刻度不越界');
+    assert.ok(xMax - ticks[ticks.length - 1] < step, '刻度覆盖到数据范围末尾（不足一个步长）');
+  }
+  assert.throws(() => xTicksFor(0));
+  assert.throws(() => xTicksFor(12.5));
 });
