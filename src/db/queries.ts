@@ -343,3 +343,17 @@ export function getTypeSummaries(
     last24hAmount: sumAmount(t.id, from24h, to24h),
   }));
 }
+
+/* --------------------------- 生长曲线（M3a） --------------------------- */
+
+/**
+ * 全部三类生长测量（体重 / 身高 / 头围）的未软删记录，started_at 升序。
+ * IN 列表的三个类型 id 是代码内固定字面量（与 seed.ts 的 growth 组一致），
+ * 经 ? 占位符参数化传入，不做任何拼接。
+ */
+export function listGrowthMeasurements(): RecordRow[] {
+  return getDb().getAllSync<RecordRow>(
+    'SELECT * FROM record WHERE is_deleted = 0 AND type_id IN (?, ?, ?) ORDER BY started_at ASC, created_at ASC',
+    ['weight', 'height', 'head_circumference'],
+  );
+}

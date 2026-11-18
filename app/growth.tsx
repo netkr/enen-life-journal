@@ -1,0 +1,315 @@
+/**
+ * 生长曲线页（M3a，PRD §4.5）：WHO 2006 标准参考线 + 宝宝测量点。
+ *
+ * - 性别缺失（或生日缺失）时显示提示与跳档案页按钮，不渲染图表；
+ *   性别在档案页设置后返回，本页 useFocusEffect 里的 loadGrowth 会重读档案，
+ *   图表立即出现（无需手动刷新）；
+ * - 指标选择器：体重-年龄 / 身高-年龄 / 头围-年龄 三个胶囊；
+ * - 图表（GrowthChart，react-native-svg 自绘）：5 条参考线 + 测量点 +
+ *   点详情（数值 / 百分位 / 月龄）；纵轴按 P3~P97 包络定标并对越界点夹取
+ *   标注（策略与理由见 src/components/growthModel.ts 文件头）；
+ * - 无测量点时图表上叠加空状态提示（去「全部活动」记录身高/体重/头围）；
+ * - 测量点数据：record 表中 typeId 为 weight / height / head_circumference
+ *   的未软删记录（store.loadGrowth → listGrowthMeasurements）；
+ *   这三类是首页不展示的活动，唯一录入入口在「全部活动」页。
+ */
+
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { GrowthChart } from '../src/components/GrowthChart.tsx';
+import {
+  buildGrowthPoints,
+  computeChartGeometry,
+  clampToY,
+  INDICATOR_LABEL,
+  INDICATOR_SHORT,
+  pointDetailText,
+  sexOfGender,
+} from '../src/components/growthModel.ts';
+import type { Indicator } from '../src/logic/who.ts';
+import { ageTextFor } from '../src/logic/age.ts';
+import { useAppStore } from '../src/store/useAppStore.ts';
+import { fontSize, fontWeight, getTokens, radius, spacing } from '../src/theme/tokens.ts';
+
+/** 指标选项卡（testID 后缀 + 指标 key） */
+const TABS: ReadonlyArray<{ key: string; indicator: Indicator }> = [
+  { key: 'weight', indicator: 'weight_for_age' },
+  { key: 'height', indicator: 'height_for_age' },
+  { key: 'head', indicator: 'head_circumference_for_age' },
+];
+
+export default function GrowthScreen() {
+  const tokens = getTokens(useColorScheme());
+  const insets = useSafeAreaInsets();
+  const baby = useAppStore((s) => s.baby);
+  const growthRecords = useAppStore((s) => s.growthRecords);
+  const loadGrowth = useAppStore((s) => s.loadGrowth);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadGrowth();
+    }, [loadGrowth]),
+  );
+
+  const [indicator, setIndicator] = useState<Indicator>('weight_for_age');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const sex = sexOfGender(baby?.gender);
+  const birthday = baby?.birthdayDate ?? null;
+
+  const points = useMemo(
+    () => (sex === null || birthday === null ? [] : buildGrowthPoints(growthRecords, birthday, sex)),
+    [growthRecords, birthday, sex],
+  );
+  const indicatorPoints = useMemo(
+    () => points.filter((p) => p.indicator === indicator),
+    [points, indicator],
+  );
+  const selected = useMemo(
+    () => indicatorPoints.find((p) => p.recordId === selectedId) ?? null,
+    [indicatorPoints, selectedId],
+  );
+  // 图表几何（轴范围 + 参考线采样）：页面与图表共享，点详情的
+  // 「超出范围」标注据此计算，保证与绘制一致
+  const geometry = useMemo(
+    () => (sex === null || birthday === null ? null : computeChartGeometry(indicator, sex, points)),
+    [sex, birthday, indicator, points],
+  );
+
+  const goBack = () => {
+    if (router.canDismiss()) router.back();
+    else router.replace('/');
+  };
+
+  const header = (
+    <View style={styles.topBar}>
+      <Pressable testID="growth-back" onPress={goBack} hitSlop={8}>
+        <Text style={[styles.backText, { color: tokens.primary }]}>‹ 返回</Text>
+      </Pressable>
+      <Text style={[styles.title, { color: tokens.textPrimary }]}>生长曲线</Text>
+      <View style={styles.topBarSpacer} />
+    </View>
+  );
+
+  // 性别未设置：WHO 男女标准不同，必须先设置才能对照；不渲染图表。
+  // （生日由档案页保存校验保证存在；null 分支只是防御脏数据，提示同一入口。）
+  if (sex === null || birthday === null) {
+    return (
+      <View
+        testID="growth-screen"
+        style={[styles.container, { backgroundColor: tokens.bg, paddingTop: insets.top + spacing.md }]}>
+        {header}
+        <View style={[styles.needGender, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+          <Text testID="growth-need-gender" style={[styles.needGenderText, { color: tokens.textPrimary }]}>
+            还没有设置宝宝性别。WHO 生长标准分男女两套，需要先在档案里设置性别，才能对照生长曲线。
+          </Text>
+          <Pressable
+            testID="growth-goto-profile"
+            onPress={() => router.push('/profile')}
+            style={[styles.needGenderBtn, { backgroundColor: tokens.primary }]}>
+            <Text style={[styles.needGenderBtnText, { color: tokens.onPrimary }]}>去设置档案</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+
+  const onSelectPoint = (recordId: string | null) => setSelectedId(recordId);
+
+  let detailText: string | null = null;
+  if (selected !== null && geometry !== null) {
+    try {
+      const clampState = clampToY(selected.value, geometry.yDomain.min, geometry.yDomain.max).state;
+      detailText = pointDetailText(
+        selected,
+        INDICATOR_SHORT[selected.indicator],
+        ageTextFor(birthday, selected.dateKey),
+        clampState,
+      );
+    } catch {
+      detailText = null;
+    }
+  }
+
+  return (
+    <View
+      testID="growth-screen"
+      style={[styles.container, { backgroundColor: tokens.bg, paddingTop: insets.top + spacing.md }]}>
+      {header}
+
+      <View style={styles.tabs}>
+        {TABS.map((t) => {
+          const active = t.indicator === indicator;
+          return (
+            <Pressable
+              key={t.key}
+              testID={`curve-tab-${t.key}`}
+              onPress={() => {
+                setIndicator(t.indicator);
+                setSelectedId(null);
+              }}
+              style={[
+                styles.tab,
+                { borderColor: tokens.border },
+                active ? { backgroundColor: tokens.primary, borderColor: tokens.primary } : { backgroundColor: tokens.surface },
+              ]}>
+              <Text
+                style={[
+                  styles.tabText,
+                  active ? { color: tokens.onPrimary, fontWeight: fontWeight.semibold } : { color: tokens.textPrimary },
+                ]}>
+                {INDICATOR_LABEL[t.indicator]}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <ScrollView contentContainerStyle={styles.content}>
+        <View>
+          {/* geometry 为 null 仅在性别/生日缺失时可能（上面已拦截），此处
+              恒非空；条件渲染只为满足类型，不改变行为 */}
+          {geometry !== null && (
+            <GrowthChart
+              indicator={indicator}
+              label={INDICATOR_LABEL[indicator]}
+              points={points}
+              geometry={geometry}
+              selectedId={selectedId}
+              onSelectPoint={onSelectPoint}
+            />
+          )}
+          {indicatorPoints.length === 0 && (
+            <View pointerEvents="none" style={styles.emptyOverlay}>
+              <Text testID="growth-empty" style={[styles.emptyText, { color: tokens.textSecondary }]}>
+                还没有测量记录。去「全部活动」记录体重 / 身高 / 头围后，这里会画出宝宝的曲线。
+              </Text>
+            </View>
+          )}
+        </View>
+
+        {selected !== null && detailText !== null && (
+          <View
+            testID="growth-point-detail"
+            style={[styles.detail, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+            <Text style={[styles.detailText, { color: tokens.textPrimary }]}>{detailText}</Text>
+          </View>
+        )}
+
+        <Text testID="growth-point-count" style={[styles.pointCount, { color: tokens.textSecondary }]}>
+          {indicatorPoints.length} 个测量点
+        </Text>
+
+        <Text style={[styles.attribution, { color: tokens.textMuted }]}>
+          参考线数据来源：WHO Child Growth Standards (2006)
+        </Text>
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.sm,
+  },
+  backText: {
+    fontSize: fontSize.lg,
+    fontWeight: fontWeight.semibold,
+    minWidth: 64,
+  },
+  title: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: fontSize.xl,
+    fontWeight: fontWeight.bold,
+  },
+  topBarSpacer: {
+    minWidth: 64,
+  },
+  tabs: {
+    flexDirection: 'row',
+    paddingHorizontal: spacing.lg,
+    gap: spacing.sm,
+  },
+  tab: {
+    flex: 1,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    paddingVertical: spacing.sm,
+    alignItems: 'center',
+  },
+  tabText: {
+    fontSize: fontSize.md,
+  },
+  content: {
+    paddingBottom: spacing.xxl,
+  },
+  emptyOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xl,
+  },
+  emptyText: {
+    fontSize: fontSize.md,
+    textAlign: 'center',
+    backgroundColor: 'rgba(255,255,255,0.85)',
+    borderRadius: radius.md,
+    padding: spacing.md,
+  },
+  detail: {
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: spacing.md,
+  },
+  detailText: {
+    fontSize: fontSize.md,
+    fontWeight: fontWeight.semibold,
+  },
+  pointCount: {
+    marginTop: spacing.md,
+    marginHorizontal: spacing.lg,
+    fontSize: fontSize.md,
+  },
+  attribution: {
+    marginTop: spacing.sm,
+    marginHorizontal: spacing.lg,
+    fontSize: fontSize.xs,
+  },
+  needGender: {
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.xxl,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: spacing.lg,
+    gap: spacing.md,
+  },
+  needGenderText: {
+    fontSize: fontSize.md,
+    lineHeight: 22,
+  },
+  needGenderBtn: {
+    borderRadius: radius.md,
+    paddingVertical: spacing.md,
+    alignItems: 'center',
+  },
+  needGenderBtnText: {
+    fontSize: fontSize.md,
+    fontWeight: fontWeight.semibold,
+  },
+});

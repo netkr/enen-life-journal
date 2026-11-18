@@ -87,6 +87,10 @@ export default function RootLayout() {
         <Stack.Screen name="record/[typeId]" options={{ presentation: 'modal' }} />
         {/* 时间轴（M2c）：按本地自然日倒序的全部记录，headerShown 与全局一致 */}
         <Stack.Screen name="timeline" options={{ headerShown: false }} />
+        {/* 生长曲线（M3a）：页面自绘头部（返回 + 标题） */}
+        <Stack.Screen name="growth" options={{ headerShown: false }} />
+        {/* 全部活动（M3a）：身高/体重/头围等非首页类型的录入入口，页面自绘头部 */}
+        <Stack.Screen name="all-activities" options={{ headerShown: false }} />
       </Stack>
       {coveringForOnboarding && (
         <View

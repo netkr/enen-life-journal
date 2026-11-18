@@ -13,6 +13,7 @@ import {
   getTypeSummaries,
   insertRecord,
   listActivityTypes,
+  listGrowthMeasurements,
   listRecordsBetween,
   restoreRecord,
   saveBabyProfile,
@@ -67,6 +68,10 @@ export interface AppState {
   deleteRecord: (id: string) => void;
   /** 撤销最近一次软删（is_deleted 置回 0）并刷新；撤销后提示条立即消失 */
   undoDelete: () => void;
+  /** 生长曲线页：三类生长测量的未软删记录（started_at 升序），loadGrowth 时重读 */
+  growthRecords: RecordRow[];
+  /** 进入生长曲线页时调用：重读宝宝档案 + 三类测量点（不做缓存；在档案页设置性别返回后即为最新） */
+  loadGrowth: () => void;
 }
 
 function errorMessage(e: unknown): string {
@@ -119,6 +124,7 @@ export const useAppStore = create<AppState>()((set) => ({
   timelineTypes: [],
   timelineDays: [],
   undoId: null,
+  growthRecords: [],
   error: null,
 
   init: () => {
@@ -222,6 +228,15 @@ export const useAppStore = create<AppState>()((set) => ({
       set({ undoId: null });
       useAppStore.getState().loadTimeline();
       useAppStore.getState().refresh();
+    } catch (e) {
+      set({ error: errorMessage(e) });
+    }
+  },
+
+  loadGrowth: () => {
+    try {
+      // baby 一并重读：在档案页设置性别/生日后返回生长曲线页，立即生效
+      set({ baby: getBabyProfile(), growthRecords: listGrowthMeasurements(), error: null });
     } catch (e) {
       set({ error: errorMessage(e) });
     }

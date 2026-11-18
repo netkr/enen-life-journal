@@ -40,6 +40,9 @@ __pycache__/
 恩恩数据.xlsx
 /migration-out/
 
+# WHO 原始下载文件（仅本地，用于 scripts/build_who_lms.py 数据管道）
+/who-raw/
+
 # 第三方 App 截图（仅本地参考，避免版权与体积问题）
 /参考截图/
 

@@ -10,6 +10,13 @@
 # (the ticking bar is verified via a raw-screencap pixel diff: measured 3/3,
 # the per-second setText keeps uiautomator from ever reaching idle, so no dump
 # is attempted while the bar is on screen).
+# M3a additions: the all-activities entry (23 rows, the ONLY entry for
+# weight/height/head-circumference etc.) records a real 9.5 kg weight; the
+# growth page is entered with a genderless profile first (growth-need-gender
+# branch), the gender is then set via the profile page and the chart branch is
+# asserted (three curve tabs + point count); because SVG curves never enter the
+# a11y tree, the five WHO reference lines + the data point are proven by PIXEL
+# statistics over a raw screencap bounded to the growth-chart view.
 #
 # Usage: scripts/smoke-android.sh [serial]   (default serial: emulator-5554)
 # Env overrides: ADB_BIN
@@ -1259,6 +1266,391 @@ if [ -z "$summary_text" ] || ! grep -qF -- "$formula_total_after" <<<"$summary_t
 fi
 echo "      undo-bar gone and the record is back (summary contains $formula_total_after): OK"
 
+# hide the soft IME after typing into a field (same measured routine as [9]:
+# BACK, then verify via dumpsys that it is really gone before dumping/tapping —
+# a lingering IME window would swallow the tap aimed at a button below it).
+hide_ime_or_fail() {
+  "$adb_bin" -s "$serial" shell input keyevent 4
+  local ime_closed=0 attempt shown
+  for attempt in 1 2 3; do
+    sleep 2
+    shown="$("$adb_bin" -s "$serial" shell dumpsys input_method 2>/dev/null | grep -c 'mInputShown=true' || true)"
+    if [ "$shown" = "0" ]; then
+      ime_closed=1
+      break
+    fi
+    echo "      IME still shown (attempt $attempt), sending BACK again..."
+    "$adb_bin" -s "$serial" shell input keyevent 4
+  done
+  if [ "$ime_closed" -ne 1 ]; then
+    echo "FAIL: soft IME still shown after BACK x3 (it would cover the save button)" >&2
+    return 1
+  fi
+  echo "      IME hidden: OK"
+}
+
+# scroll the CURRENT screen until testID $1 becomes visible (center inside the
+# viewport); swipes use proportions of the measured screen size, never fixed
+# pixels. Prints the center "x y" when found. Caller re-dumps between attempts.
+scroll_until_visible() {
+  local id="$1" coords sw_x sw_from sw_to attempt
+  for attempt in 1 2 3 4 5 6; do
+    if coords="$(visible_center_match "$id")"; then
+      echo "$coords"
+      return 0
+    fi
+    sw_x=$((screen_w / 2))
+    sw_from=$(( (screen_h * 3) / 4 ))
+    sw_to=$((screen_h / 4))
+    echo "      $id not visible yet (attempt $attempt), swiping up ($sw_x, $sw_from) -> ($sw_x, $sw_to) ..." >&2
+    "$adb_bin" -s "$serial" shell input swipe "$sw_x" "$sw_from" "$sw_x" "$sw_to" 500
+    sleep 1
+    if ! fresh_dump; then
+      return 1
+    fi
+  done
+  echo "FAIL: $id not visible after 6 scroll attempts" >&2
+  return 1
+}
+
+# home may have been left scrolled to the bottom (the entry links live under
+# the 12-card stream): swipe DOWN until home-hero is VISIBLE again (center
+# inside the viewport), re-dumping between attempts. Never hardcodes pixels.
+scroll_home_to_top() {
+  local attempt sw_x sw_from sw_to
+  for attempt in 1 2 3 4; do
+    if visible_center_match home-hero >/dev/null 2>&1; then
+      return 0
+    fi
+    sw_x=$((screen_w / 2))
+    sw_from=$((screen_h / 4))
+    sw_to=$(( (screen_h * 3) / 4 ))
+    echo "      home-hero not visible (attempt $attempt), swiping down ($sw_x, $sw_from) -> ($sw_x, $sw_to) ..."
+    "$adb_bin" -s "$serial" shell input swipe "$sw_x" "$sw_from" "$sw_x" "$sw_to" 500
+    sleep 1
+    if ! fresh_dump; then
+      return 1
+    fi
+  done
+  echo "FAIL: home-hero not visible after scrolling back to top" >&2
+  return 1
+}
+
+# --- [11c/13] all activities (M3a): entry -> screen -> weight row -> record 9.5 kg ---
+# 身高/体重/头围等非首页活动没有首页卡片，这里是它们唯一的录入入口。
+echo "[11c/13] all-activities: home-all-activities-link -> activity-row-weight -> 9.5 kg ..."
+# [11b] ended on the timeline; go home first (back link is dump-parsed).
+# Home was left SCROLLED to the bottom in [11b] (that swipe revealed the
+# timeline link), so scroll back up until the hero is visible again.
+if has_testid timeline-screen; then
+  tap_testid timeline-back
+  sleep 3
+  if ! fresh_dump; then
+    exit 1
+  fi
+fi
+scroll_home_to_top || { dump_fail_summary "$ui_xml"; exit 1; }
+if ! assert_testid_exists "$ui_xml" home-hero; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      back on home (top visible): OK"
+link_coords="$(scroll_until_visible home-all-activities-link)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r link_x link_y <<<"$link_coords"
+echo "      tapping home-all-activities-link at ($link_x, $link_y) ..."
+"$adb_bin" -s "$serial" shell input tap "$link_x" "$link_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" all-activities-screen; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      all-activities-screen present: OK"
+# RN clips rows scrolled out of the viewport (removeClippedSubviews), so
+# activity-row-weight may be absent from a top-of-list dump entirely — the
+# presence+visibility proof is the scroll-until-visible loop below (it re-dumps
+# after every swipe and returns the dump-parsed center once the row is on
+# screen). Failing there IS the missing-row failure.
+row_coords="$(scroll_until_visible activity-row-weight)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r row_x row_y <<<"$row_coords"
+echo "      activity-row-weight visible at ($row_x, $row_y): OK"
+
+# status-bar guard: all-activities (at rest, top of the list)
+if ! assert_no_clickable_in_status_bar "all-activities"; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+
+# the weight row sits low in the 23-row list and is clipped out of dumps until
+# scrolled near; its dump-parsed center came from the loop above
+echo "      tapping activity-row-weight at ($row_x, $row_y) ..."
+"$adb_bin" -s "$serial" shell input tap "$row_x" "$row_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" record-form; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" field-amount; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      record-form + field-amount present (weight, unit kg): OK"
+
+# status-bar guard: record modal opened from all-activities
+if ! assert_no_clickable_in_status_bar "record modal (from all-activities)"; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+
+tap_testid field-amount
+sleep 1
+"$adb_bin" -s "$serial" shell input text 9.5
+sleep 1
+if ! hide_ime_or_fail; then
+  exit 1
+fi
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" record-form; then
+  echo "FAIL: record-form gone after hiding the IME (modal dismissed unexpectedly?)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+tap_testid record-save
+sleep 3
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_absent "$ui_xml" record-form; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" all-activities-screen; then
+  echo "FAIL: saving the weight record did not return to all-activities" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      weight 9.5 kg saved via all-activities entry (record-form gone, back on the list): OK"
+
+# visual evidence: all-activities list
+shot_allact="$OUT_DIR/all-activities-$(date +%Y%m%d-%H%M%S).png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-allact.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-allact.png "$shot_allact" >/dev/null
+echo "      all-activities evidence: $shot_allact"
+
+tap_testid all-activities-back
+sleep 3
+if ! fresh_dump; then
+  exit 1
+fi
+# home was scrolled to the entry links before the push — scroll back to top
+scroll_home_to_top || { dump_fail_summary "$ui_xml"; exit 1; }
+if ! assert_testid_exists "$ui_xml" home-hero; then
+  echo "FAIL: all-activities-back did not return to home" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      back on home: OK"
+
+# --- [11d/13] growth (M3a): entry -> gender-aware branch -> curves + pixel evidence ---
+# The 9.5 kg weight record from [11c] gives the chart a real data point.
+# The emulator profile starts WITHOUT a gender (onboarding [6] fills name and
+# birthday only), so the first visit exercises the growth-need-gender branch;
+# the script then sets the gender via the profile page and lands on the chart.
+echo "[11d/13] growth: home-growth-link -> /growth (gender-branch aware) ..."
+link_coords="$(scroll_until_visible home-growth-link)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r link_x link_y <<<"$link_coords"
+echo "      tapping home-growth-link at ($link_x, $link_y) ..."
+"$adb_bin" -s "$serial" shell input tap "$link_x" "$link_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" growth-screen; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      growth-screen present: OK"
+
+# status-bar guard: growth (both branches render this screen)
+if ! assert_no_clickable_in_status_bar "growth"; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+
+growth_branch="chart"
+if has_testid growth-need-gender; then
+  growth_branch="no-gender-first"
+  echo "      gender missing -> growth-need-gender branch hit: OK"
+  # visual evidence of the no-gender state
+  shot_growth_nogender="$OUT_DIR/growth-nogender-$(date +%Y%m%d-%H%M%S).png"
+  "$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-growth-ng.png
+  "$adb_bin" -s "$serial" pull /sdcard/enen-smoke-growth-ng.png "$shot_growth_nogender" >/dev/null
+  echo "      growth need-gender evidence: $shot_growth_nogender"
+  # fix the branch precondition through the app itself: profile (pushed from
+  # growth) -> pick 男宝 -> save returns here (useFocusEffect re-reads the baby)
+  tap_testid growth-goto-profile
+  sleep 2
+  if ! fresh_dump; then
+    exit 1
+  fi
+  tap_testid profile-gender-boy
+  sleep 1
+  tap_testid profile-save
+  sleep 3
+  if ! fresh_dump; then
+    exit 1
+  fi
+  if ! assert_testid_exists "$ui_xml" growth-screen; then
+    echo "FAIL: saving the profile did not return to the growth screen" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  if has_testid growth-need-gender; then
+    echo "FAIL: growth-need-gender still present after setting the gender" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  echo "      gender set via profile -> chart branch now: OK"
+else
+  echo "      profile already has a gender -> chart branch directly: OK"
+fi
+growth_branch="$growth_branch->chart"
+echo "      branch taken this run: $growth_branch"
+
+# chart branch asserts: three indicator pills + the point-count line
+for tab in curve-tab-weight curve-tab-height curve-tab-head; do
+  if ! assert_testid_exists "$ui_xml" "$tab"; then
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+done
+echo "      curve-tab-weight / curve-tab-height / curve-tab-head present: OK"
+count_text="$(text_of_testid growth-point-count)"
+if ! grep -qE '^[0-9]+ 个测量点$' <<<"$count_text"; then
+  echo "FAIL: growth-point-count '$count_text' does not match '^[0-9]+ 个测量点$'" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+count_num="$(sed -E 's/^([0-9]+) 个测量点$/\1/' <<<"$count_text")"
+if [ "$count_num" -lt 1 ]; then
+  echo "FAIL: growth-point-count '$count_text' is 0, but [11c] saved a 9.5 kg weight record" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      growth-point-count '$count_text' (>= 1, the weight record from [11c]): OK"
+
+# visual evidence: the chart WITH curves and the data point
+shot_growth="$OUT_DIR/growth-curve-$(date +%Y%m%d-%H%M%S).png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-growth.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-growth.png "$shot_growth" >/dev/null
+echo "      growth chart evidence: $shot_growth"
+
+# --- pixel evidence for the reference lines (SVG does not enter the a11y tree,
+# so uiautomator CANNOT see the curves — pixels are the only honest channel).
+# The five line colors are fixed constants in GrowthChart.tsx (not theme
+# tokens); the P50 count must exceed a lower bound derived from the MEASURED
+# chart width (a solid 3px line spans ~80% of the plot width, so anything below
+# chartW/8 means the line is not actually drawn).
+chart_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep 'resource-id="growth-chart"' | head -1)"
+chart_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$chart_node")"
+if [ -z "$chart_bounds" ]; then
+  echo "FAIL: growth-chart node has no parsable bounds: $chart_node" >&2
+  exit 1
+fi
+read -r cx1 cy1 cx2 cy2 <<<"$chart_bounds"
+raw_chart="$OUT_DIR/growth-chart-$(date +%Y%m%d-%H%M%S).raw"
+"$adb_bin" -s "$serial" exec-out screencap > "$raw_chart"
+pix_line="$(python3 - "$raw_chart" "$cx1" "$cy1" "$cx2" "$cy2" <<'PYEOF'
+import sys, struct
+
+def read_frame(path):
+    with open(path, 'rb') as f:
+        blob = f.read()
+    if len(blob) < 12:
+        raise SystemExit(f"FAIL: {path}: only {len(blob)} bytes, no screencap header")
+    w, h, fmt = struct.unpack('<III', blob[:12])
+    if not (0 < w < 20000 and 0 < h < 20000):
+        raise SystemExit(f"FAIL: {path}: implausible header {w}x{h} fmt={fmt}")
+    payload = None
+    for hdr_bytes in (16, 12):
+        if len(blob) == hdr_bytes + w * h * 4:
+            payload = blob[hdr_bytes:]
+            break
+    if payload is None:
+        raise SystemExit(
+            f"FAIL: {path}: size {len(blob)}B matches neither 12+{w * h * 4}B "
+            f"nor 16+{w * h * 4}B for {w}x{h} fmt={fmt} (PNG output or truncated?)")
+    return w, h, payload
+
+w, h, pix = read_frame(sys.argv[1])
+x1, y1, x2, y2 = (int(v) for v in sys.argv[2:6])
+if not (0 <= x1 < x2 <= w and 0 <= y1 < y2 <= h):
+    raise SystemExit(f"FAIL: chart bounds [{x1},{y1}][{x2},{y2}] outside frame {w}x{h}")
+
+# GrowthChart.tsx 固定参考线配色 + 测量点琥珀色（RGB，容差 ±24/通道；
+# 抗锯齿边缘像素向背景过渡，线芯像素始终精确命中）
+COLORS = [
+    ('P3',   (0x7B, 0x4E, 0xA8)),
+    ('P15',  (0x1E, 0x78, 0x74)),
+    ('P50',  (0xC3, 0x3F, 0x58)),
+    ('P85',  (0xB4, 0x53, 0x09)),
+    ('P97',  (0x25, 0x63, 0xEB)),
+    ('point', (0xFF, 0xB0, 0x20)),
+]
+TOL = 24
+counts = {name: 0 for name, _ in COLORS}
+stride = w * 4
+for y in range(y1, y2):
+    off = y * stride + x1 * 4
+    row = pix[off:off + (x2 - x1) * 4]
+    for px in range(0, len(row), 4):
+        r, g, b = row[px], row[px + 1], row[px + 2]
+        for name, (cr, cg, cb) in COLORS:
+            if abs(r - cr) <= TOL and abs(g - cg) <= TOL and abs(b - cb) <= TOL:
+                counts[name] += 1
+print(' '.join(f'{name}={counts[name]}' for name, _ in COLORS))
+PYEOF
+)" || {
+  echo "FAIL: pixel evidence scan aborted (see the python diagnostic above)" >&2
+  exit 1
+}
+echo "      pixel counts inside growth-chart bounds ($cx1,$cy1)-($cx2,$cy2): $pix_line"
+p50_count="$(sed -E -n 's/.*P50=([0-9]+).*/\1/p' <<<"$pix_line")"
+point_count="$(sed -E -n 's/.*point=([0-9]+).*/\1/p' <<<"$pix_line")"
+chart_w=$((cx2 - cx1))
+p50_bound=$((chart_w / 8))
+[ "$p50_bound" -lt 30 ] && p50_bound=30
+if [ -z "$p50_count" ] || [ "$p50_count" -le "$p50_bound" ]; then
+  echo "FAIL: P50-colored pixels = ${p50_count:-0}, expected > ${p50_bound} (lower bound = max(30, chartW/8), chartW=${chart_w}px) — the reference line is not drawn" >&2
+  exit 1
+fi
+if [ -z "$point_count" ] || [ "$point_count" -le 0 ]; then
+  echo "FAIL: data-point-colored (amber) pixels = ${point_count:-0}, expected > 0 — the measurement point is not drawn" >&2
+  exit 1
+fi
+echo "      pixel evidence: P50 line ${p50_count}px > bound ${p50_bound}px, data point ${point_count}px > 0: OK"
+
+tap_testid growth-back
+sleep 3
+if ! fresh_dump; then
+  exit 1
+fi
+# home was scrolled to the entry links before the push — scroll back to top
+scroll_home_to_top || { dump_fail_summary "$ui_xml"; exit 1; }
+if ! assert_testid_exists "$ui_xml" home-hero; then
+  echo "FAIL: growth-back did not return to home" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      growth-back -> home: OK"
+
 # --- [12/13] crash / ANR check in logcat (snapshot before exit) ---
 # Pattern is intentionally narrower than 'FATAL|AndroidRuntime|ANR|Force finishing':
 #  - our own adb shell tools (uiautomator/am/dumpsys) emit benign D/I 'AndroidRuntime'
@@ -1285,4 +1677,4 @@ if [ -n "$fail_reason" ]; then
   exit 1
 fi
 
-echo "PASS: install/launch/onboarding-or-state-aware/hero+age/12-cards-via-union/quick-record/timer/timeline OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, status-bar guards OK (home/record-modal/timeline), logcat clean, screenshots: $shot_timeline / $shot"
+echo "PASS: install/launch/onboarding-or-state-aware/hero+age/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot"

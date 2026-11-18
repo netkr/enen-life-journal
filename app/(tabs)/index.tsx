@@ -101,7 +101,20 @@ export default function HomeScreen() {
         ))}
       </View>
 
-      {/* 全部记录入口（M2c）：唯一的列表页入口；其余快捷入口等各自落地页就绪再加 */}
+      {/* 全部记录（M2c）与全部活动（M3a）入口：各有落地页才加；
+          身高/体重/头围等非首页活动的唯一录入入口在「全部活动」 */}
+      <Pressable
+        testID="home-all-activities-link"
+        onPress={() => router.push('/all-activities')}
+        style={[styles.timelineLink, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+        <Text style={[styles.timelineLinkText, { color: tokens.primary }]}>全部活动 ›</Text>
+      </Pressable>
+      <Pressable
+        testID="home-growth-link"
+        onPress={() => router.push('/growth')}
+        style={[styles.timelineLink, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+        <Text style={[styles.timelineLinkText, { color: tokens.primary }]}>生长曲线 ›</Text>
+      </Pressable>
       <Pressable
         testID="home-timeline-link"
         onPress={() => router.push('/timeline')}
