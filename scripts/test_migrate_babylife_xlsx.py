@@ -12,8 +12,10 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from migrate_babylife_xlsx import (
+    DURATION_TYPE_IDS,
     Migrator,
     _named_handler,
+    assert_output_invariants,
     build_backup,
     build_report,
     classify_note,
@@ -255,7 +257,9 @@ class TestBreastfeedHandler(unittest.TestCase):
         self.assertIsNone(rec['side'])
         self.assertEqual(rec['amount'], 70.0)
         self.assertEqual(rec['unit'], 'ml')
-        self.assertIsNone(rec['endedAt'])
+        # 非时长类型（volume）：endedAt 一律 == startedAt，不留 null
+        # （PRD §5「实现约定」：ended_at IS NULL 唯一表示进行中）
+        self.assertEqual(rec['endedAt'], epoch_ms(2025, 6, 16, 10, 5))
 
     def test_missing_end_derived_from_qty_with_warning(self):
         start = epoch_ms(2025, 6, 16, 2, 45)
@@ -432,6 +436,140 @@ class TestBackupShape(unittest.TestCase):
         rec = self.mig._record('sleep', 1000, 2000, detail={})
         self.assertIn('detail', rec)
         self.assertIsNone(rec['detail'])
+
+
+class TestEndedAtEqualsStartedAt(unittest.TestCase):
+    """非时长类型（volume/count/measure/text）endedAt 一律 == startedAt。
+
+    PRD §5「实现约定」第三条：App 以「ended_at IS NULL」唯一表示进行中；
+    非时长记录留 null 会被误判为进行中（首页出现常驻计时条，实测踩到过）。
+    时长型（sleep/breastfeed）不受影响，保持真实区间。
+    """
+
+    def setUp(self):
+        self.mig = Migrator(TZ8)
+
+    def test_duration_type_ids_are_exactly_sleep_and_breastfeed(self):
+        # 迁移可产出的 duration 类型全集（src/db/seed.ts metricKind='duration'）
+        self.assertEqual(DURATION_TYPE_IDS, frozenset({'sleep', 'breastfeed'}))
+
+    def test_bottle_with_source_end_is_overridden_to_started_at(self):
+        # 源里瓶喂行带结束时间也不保留：volume 是瞬时事件（一律规则）
+        start = epoch_ms(2025, 6, 16, 10, 5)
+        rec = self.mig._h_breast('母乳（恩恩）', 2,
+                                 {'开始时间': '2025-06-16 10:05:00',
+                                  '结束时间': '2025-06-16 17:25:00',
+                                  '量': '70 ml', '选项': '瓶喂'}, start)
+        self.assertEqual(rec['typeId'], 'breastmilk_bottle')
+        self.assertEqual(rec['endedAt'], start)
+
+    def test_formula_with_source_end_is_overridden_to_started_at(self):
+        start = epoch_ms(2025, 6, 16, 10, 5)
+        rec = self.mig._h_formula('配方奶（恩恩）', 2,
+                                  {'开始时间': '2025-06-16 10:05:00',
+                                   '结束时间': '2025-06-16 10:15:00',
+                                   '量': '120 ml'}, start)
+        self.assertEqual(rec['typeId'], 'formula')
+        self.assertEqual(rec['endedAt'], start)
+
+    def test_water_missing_end_becomes_started_at_not_null(self):
+        start = epoch_ms(2025, 6, 16, 10, 0)
+        rec = self.mig._h_water('喝水（恩恩）', 2,
+                                {'时间': '2025-06-16 10:00:00', '量': '30 ml'}, start)
+        self.assertEqual(rec['typeId'], 'water')
+        self.assertEqual(rec['endedAt'], start)
+
+    def test_solid_missing_end_becomes_started_at_not_null(self):
+        start = epoch_ms(2025, 6, 16, 12, 0)
+        rec = self.mig._h_solid('辅食（恩恩）', 2,
+                                {'时间': '2025-06-16 12:00:00', '名称': '米粉'}, start)
+        self.assertEqual(rec['typeId'], 'solid')
+        self.assertEqual(rec['endedAt'], start)
+
+    def test_custom_count_record_ended_at_equals_started_at(self):
+        start = epoch_ms(2025, 6, 16, 9, 0)
+        rec = self.mig._h_custom('自定义项目（恩恩）', 2,
+                                 {'开始时间': '2025-06-16 09:00:00',
+                                  '结束时间': '2025-06-16 09:05:00',
+                                  '活动名称': '果泥', '名称或数值': '半碗'}, start)
+        self.assertEqual(rec['typeId'], 'puree')
+        self.assertEqual(rec['endedAt'], start)
+
+    def test_duration_sleep_keeps_real_end(self):
+        start = epoch_ms(2025, 6, 15, 21, 30, 26)
+        rec = self.mig._h_sleep('睡眠（恩恩）', 2,
+                                {'开始时间': '2025-06-15 21:30:26',
+                                 '结束时间': '2025-06-16 08:00:00',
+                                 '时长': '10小时30分钟'}, start)
+        self.assertEqual(rec['typeId'], 'sleep')
+        self.assertEqual(rec['endedAt'], epoch_ms(2025, 6, 16, 8, 0, 0))
+        self.assertGreater(rec['endedAt'], rec['startedAt'])
+
+    def test_duration_breastfeed_missing_end_without_qty_stays_null(self):
+        # duration 型缺结束时间且无法反推 → endedAt 保持 null + 告警；
+        # 输出自检必须把它抓出来（报错退出、不产出文件）
+        start = epoch_ms(2025, 6, 16, 2, 45)
+        rec = self.mig._h_breast('母乳（恩恩）', 2,
+                                 {'开始时间': '2025-06-16 02:45:00',
+                                  '选项': '左侧'}, start)
+        self.assertIsNone(rec['endedAt'])
+        self.assertTrue(any(w['category'] == 'end_time_missing'
+                            for w in self.mig.warnings))
+        rec['id'] = 'mig-000001'
+        with self.assertRaises(ValueError):
+            assert_output_invariants([rec])
+
+
+class TestOutputInvariantAssertions(unittest.TestCase):
+    """assert_output_invariants 的三条断言逐条验证（模块头部清单）。"""
+
+    def test_all_three_hold_on_mixed_backup(self):
+        mig = Migrator(TZ8)
+        rows = [
+            # (handler, sheet, rownum, row, start) —— 覆盖 duration 与非 duration
+            (mig._h_sleep, '睡眠（恩恩）', 2,
+             {'开始时间': '2025-06-15 21:30:26', '结束时间': '2025-06-16 08:00:00',
+              '时长': '10小时30分钟'}, epoch_ms(2025, 6, 15, 21, 30, 26)),
+            (mig._h_breast, '母乳（恩恩）', 3,
+             {'开始时间': '2025-06-16 02:45:00', '结束时间': '2025-06-16 02:49:00',
+              '量': '4分钟', '选项': '左侧'}, epoch_ms(2025, 6, 16, 2, 45)),
+            (mig._h_pee, '小便（恩恩）', 4,
+             {'时间': '2025-06-16 03:10:00', '备注': ''}, epoch_ms(2025, 6, 16, 3, 10)),
+            (mig._h_water, '喝水（恩恩）', 5,
+             {'时间': '2025-06-16 09:00:00', '量': '30 ml'}, epoch_ms(2025, 6, 16, 9, 0)),
+        ]
+        for seq, (handler, sheet, rownum, row, start) in enumerate(rows, 1):
+            rec = handler(sheet, rownum, row, start)
+            rec['_seq'] = seq
+            mig.records.append(rec)
+        backup = build_backup('2026-11-18T00:00:00+00:00', '1.0.0',
+                              epoch_ms(2026, 11, 18, 8, 0), mig, '恩恩')
+        # 不抛即通过；再逐条复核三条不变量
+        assert_output_invariants(backup['records'])
+        for rec in backup['records']:
+            self.assertIsNotNone(rec['endedAt'])
+            if rec['typeId'] in DURATION_TYPE_IDS:
+                self.assertGreater(rec['endedAt'], rec['startedAt'])
+            else:
+                self.assertEqual(rec['endedAt'], rec['startedAt'])
+
+    def test_null_ended_at_is_rejected(self):
+        rec = {'id': 'mig-000001', 'typeId': 'water',
+               'startedAt': 1000, 'endedAt': None}
+        with self.assertRaises(ValueError):
+            assert_output_invariants([rec])
+
+    def test_duration_ended_at_not_after_start_is_rejected(self):
+        rec = {'id': 'mig-000002', 'typeId': 'sleep',
+               'startedAt': 2000, 'endedAt': 2000}
+        with self.assertRaises(ValueError):
+            assert_output_invariants([rec])
+
+    def test_non_duration_ended_at_ne_start_is_rejected(self):
+        rec = {'id': 'mig-000003', 'typeId': 'formula',
+               'startedAt': 1000, 'endedAt': 61000}
+        with self.assertRaises(ValueError):
+            assert_output_invariants([rec])
 
 
 if __name__ == '__main__':

@@ -14,6 +14,21 @@
   核对 src/logic/backup.ts**，不要凭记忆或旧样例文件改。
 ──────────────────────────────────────────────────────────────────────────────
 
+输出除字段形状外，还必须满足以下**语义不变量**（生成后、写文件前由
+assert_output_invariants 逐条自检，任一不成立即报错退出、不产出任何文件；
+来源：PRD §5「实现约定」第三条与 src/logic/backup.ts / src/db/schema.ts
+的 ended_at 语义）：
+
+1. 不存在 endedAt 为 null 的记录——App 以「ended_at IS NULL」**唯一表示
+   进行中**，本数据集没有任何真实的进行中记录；非时长记录留 null 会被
+   误判为进行中，首页出现常驻计时条（实测踩到过：「喝水 · 进行中」）。
+2. duration 类型（sleep / breastfeed，全集见 src/db/seed.ts 的 metricKind）
+   记录 endedAt > startedAt（真实时长区间）。
+3. 其余 metricKind（volume / count / measure / text）是瞬时事件，endedAt
+   一律等于 startedAt（直接用 startedAt 的原值，不新造时间，也不保留源里
+   的「结束时间」）。
+──────────────────────────────────────────────────────────────────────────────
+
 用法：
     python3 scripts/migrate_babylife_xlsx.py 恩恩数据.xlsx --out migration-out
 
@@ -99,6 +114,13 @@ CONSISTENCY_WORDS = frozenset({'膏', '干', '稀'})
 
 # 源单元格为空触发的告警：报告中原始内容为空串也要照实显示（''）
 EMPTY_RAW_CATEGORIES = frozenset({'missing_source_value', 'missing_source_name'})
+
+# 时长型 typeId（metricKind='duration'，全集见 src/db/seed.ts）：endedAt 表示
+# 真实区间。其余所有可产出的类型 metricKind 均属 volume/count/measure/text，
+# 是瞬时事件，endedAt 必须等于 startedAt——PRD §5「实现约定」：App 以
+# 「ended_at IS NULL」唯一表示进行中，非时长记录留 null 会被误判为进行中、
+# 首页冒出常驻计时条（M2b-2 在 App 侧落地，迁移输出必须遵守同一条约定）。
+DURATION_TYPE_IDS = frozenset({'sleep', 'breastfeed'})
 
 # 可选期望条数对账表（默认留空；如需按源表人工对账可自行填入，绝不参与解析）
 EXPECTED_COUNTS = {}
@@ -429,6 +451,11 @@ class Migrator:
         # detail 的 DB 列是 TEXT（src/db/schema.ts），App 校验要求「JSON 字符串
         # 或 null」（src/logic/backup.ts isStrOrNull）——嵌套对象会被整包拒绝。
         # 空对象序列化为 null（不是缺键：records[i] 每个键都必须存在且类型正确）。
+        if type_id not in DURATION_TYPE_IDS:
+            # 非时长类型是瞬时事件：endedAt 一律写 startedAt（用原值，不新造
+            # 时间，也不保留源「结束时间」、不留 null）——App 以
+            # 「ended_at IS NULL」唯一表示进行中（PRD §5「实现约定」第三条）。
+            end = start
         rec = {
             'id': None,  # 排序后统一编号
             'typeId': type_id,
@@ -843,6 +870,33 @@ def build_backup(exported_at, app_version, now_ms, migrator, baby_name):
     }
 
 
+def assert_output_invariants(records):
+    """输出不变量自检（模块头部清单的三条；生成后、写文件前调用）。
+
+    1. 不存在 endedAt 为 null 的记录（App 以 ended_at IS NULL 唯一表示进行中）；
+    2. duration 类型记录 endedAt > startedAt；
+    3. 非 duration 类型记录 endedAt == startedAt。
+    任一不成立抛 ValueError（main 捕获后报错退出，不产出任何文件）。
+    """
+    problems = []
+    for rec in records:
+        tid = rec['typeId']
+        start, end = rec['startedAt'], rec['endedAt']
+        if end is None:
+            problems.append('%s (%s): endedAt 为 null（会被 App 判为「进行中」）'
+                            % (rec['id'], tid))
+        elif tid in DURATION_TYPE_IDS:
+            if end <= start:
+                problems.append('%s (%s): endedAt(%d) <= startedAt(%d)'
+                                % (rec['id'], tid, end, start))
+        elif end != start:
+            problems.append('%s (%s): endedAt(%d) != startedAt(%d)（非时长类型必须相等）'
+                            % (rec['id'], tid, end, start))
+    if problems:
+        raise ValueError('输出不变量自检失败（共 %d 条违反，前 10 条）：\n%s'
+                         % (len(problems), '\n'.join(problems[:10])))
+
+
 def build_report(input_name, sha256_hex, tz_text, exported_at, migrator, backup):
     records = backup['records']
     base_counts = {}
@@ -977,6 +1031,9 @@ def run(input_path, out_dir, tz_text):
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     exported_at = datetime.now(timezone.utc).isoformat(timespec='seconds')
     backup = build_backup(exported_at, app_version, now_ms, migrator, baby_name)
+    # 语义不变量自检（模块头部清单）：任一不成立即在此抛 ValueError，
+    # main 报错退出，不写任何输出文件。
+    assert_output_invariants(backup['records'])
     report = build_report(path.name, sha256_hex, tz_text, exported_at, migrator, backup)
 
     out = Path(out_dir)

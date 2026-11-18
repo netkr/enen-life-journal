@@ -4,8 +4,8 @@
  * 由 smoke-android.sh 通过 uiautomator 读取 testID 断言。
  */
 
-import { router } from 'expo-router';
-import { useMemo } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -19,13 +19,22 @@ export default function MineScreen() {
   // 136px 的状态栏条内（被状态栏图标压住）→ 叠加 insets.top
   const insets = useSafeAreaInsets();
   // getDbStatus 是同步读；初始化已由根布局保证。异常时显示错误而不是白屏。
-  const status = useMemo<{ status: DbStatus | null; error: string | null }>(() => {
-    try {
-      return { status: getDbStatus(), error: null };
-    } catch (e) {
-      return { status: null, error: e instanceof Error ? e.message : String(e) };
-    }
-  }, []);
+  // 每次聚焦都重读：useMemo([]) 是挂载期快照，数据页导入若干条后回到本页
+  // 仍显示旧数字（实测导入历史数据后仍显示「记录 0」，须重启才更新）——
+  // 改为 useFocusEffect 在页面获得焦点时重新读取。
+  const [status, setStatus] = useState<{ status: DbStatus | null; error: string | null }>({
+    status: null,
+    error: null,
+  });
+  useFocusEffect(
+    useCallback(() => {
+      try {
+        setStatus({ status: getDbStatus(), error: null });
+      } catch (e) {
+        setStatus({ status: null, error: e instanceof Error ? e.message : String(e) });
+      }
+    }, []),
+  );
 
   return (
     <View style={[styles.container, { backgroundColor: tokens.bg }]}>

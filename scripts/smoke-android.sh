@@ -26,7 +26,10 @@
 # /sdcard/Download (never real data): DocumentsUI is driven by dump-parsed taps
 # (file row + the merge-semantics Alert) and 新增 2 条 is asserted; if the
 # system picker cannot be driven reliably the script falls back to asserting
-# the picker opened and says so in the PASS line.
+# the picker opened and says so in the PASS line. After the import the home tab
+# is revisited to assert ongoing-bar is ABSENT ([11e2]): an imported record
+# with endedAt:null would pin a forever-ticking ghost timer there (the app
+# treats ended_at IS NULL as ongoing; PRD §5 实现约定).
 # M5a additions: the mine page gains a 设置（外观 / 时间格式）entry -> the
 # settings screen switches themeMode (theme-system/light/dark pills) and
 # timeFormat (timeformat-system/12/24). The theme switch is verified with
@@ -2096,6 +2099,59 @@ else
   import_note="picker NOT reliably automated - picker-open asserted, import correctness covered by tests/backup.test.ts"
 fi
 
+# --- [11e2/13] home AFTER the import: no ghost ongoing-bar (endedAt invariant) ---
+# Regression guard for the App invariant "ended_at IS NULL 唯一表示进行中"
+# (PRD §5 实现约定): a record imported with endedAt:null is rendered as an
+# ongoing timer pinned to the home tab (observed as 喝水 · 进行中 3053:08:54
+# after a real-data import), and its per-second ticking then blocks EVERY later
+# uiautomator dump (could not get idle state). The synthetic fixture above
+# already writes endedAt == startedAt for both records, so this proves the
+# import path leaves NO ongoing bar behind. A regression fails twice over:
+# via this explicit assert_testid_absent, and via the home fresh_dump's idle
+# wait below never completing.
+echo "[11e2/13] home after import: ongoing-bar must be absent ..."
+tap_testid_or_fail data-back || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+home_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*首页' | head -1 || true)"
+if [ -z "$home_node" ]; then
+  echo "FAIL: 首页 tab node not found after the import" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+home_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$home_node")"
+read -r tap_x1 tap_y1 tap_x2 tap_y2 <<<"$home_bounds"
+tap_x=$(( (tap_x1 + tap_x2) / 2 ))
+tap_y=$(( (tap_y1 + tap_y2) / 2 ))
+echo "      tapping 首页 tab at (${tap_x}, ${tap_y}) ..."
+"$adb_bin" -s "$serial" shell input tap "$tap_x" "$tap_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_absent "$ui_xml" ongoing-bar; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      ongoing-bar absent on home after import: OK"
+
+# back to the mine tab for [11f] (which no longer leaves /data itself)
+mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*我的' | head -1 || true)"
+if [ -z "$mine_node" ]; then
+  echo "FAIL: 我的 tab node not found after the post-import home assert" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+mine_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$mine_node")"
+read -r tap_x1 tap_y1 tap_x2 tap_y2 <<<"$mine_bounds"
+"$adb_bin" -s "$serial" shell input tap $(( (tap_x1 + tap_x2) / 2 )) $(( (tap_y1 + tap_y2) / 2 ))
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+
 # --- [11f/13] settings (M5a): mine entry -> theme dark/light PIXEL evidence ---
 # -> time format 12h/24h asserts on the timeline -> settings restored.
 # Theme switching is proven the only honest way a color change can be proven
@@ -2108,8 +2164,6 @@ fi
 # anchors (dark < 0.35 x light AND < 0.30 absolute; switch-back > 2 x dark
 # AND > 0.50 absolute).
 echo "[11f/13] settings: mine-settings-link -> theme pixel evidence -> timeformat asserts ..."
-tap_testid_or_fail data-back || exit 1
-sleep 2
 if ! fresh_dump; then
   exit 1
 fi
@@ -2482,4 +2536,4 @@ if [ -n "$fail_reason" ]; then
   exit 1
 fi
 
-echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / $shot"
+echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/import/post-import-ongoing-bar-absent/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / $shot"
