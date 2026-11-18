@@ -5,15 +5,19 @@
  *   纵轴画整齐步长的等距刻度与淡网格线（用 border token），横轴刻度等距
  *   （不拿最大值硬凑末刻度）；步长与刻度值由 growthModel 的
  *   yTicksFor / xTicksFor 决定（纯函数，tests/growth.test.ts 有单测）；
- * - 5 条参考线 P3/P15/P50/P85/P97（PERCENTILE_LINES 顺序），固定配色、
- *   色相彼此明显拉开；P50 用主玫瑰色实线最醒目，其余为细虚线；
+ * - 5 条参考线 P3/P15/P50/P85/P97（PERCENTILE_LINES 顺序），配色取自主题
+ *   tokens.chart（light/dark 各一套，对图表卡片底 surface 均 ≥ 4.5——同一颜色
+ *   兼作线尾 P* 标签的文字色，按文字口径守卫，见 tests/contrast.test.ts）；
+ *   5 条线色相彼此明显拉开；P50 用主玫瑰色实线最醒目，其余为细虚线；
  *   身高-年龄在 24 月处按官方台阶出现一个向下的折点（躺卧身长 → 站立身高），
  *   不是绘制错误；
- * - 测量点：范围内 = 琥珀色实心圆；超出 y 范围 = 夹到上/下边缘并画成灰色
- *   空心三角（形状与颜色都不同；点详情仍显示真实数值，见 growthModel.ts）；
- * - 参考线的颜色是固定常量（不随主题变化），冒烟脚本按这些 RGB 值在
- *   growth-chart 区域内做像素统计，证明线真的画出来了（SVG 不进无障碍树，
- *   像素证据是唯一可靠的验证通道）；
+ * - 测量点：范围内 = tokens.chart.point 实心圆（白描边垫圈把点与压住的参考线
+ *   隔开；描边用 surface，即「背景色垫圈」）；超出 y 范围 = 夹到上/下边缘并
+ *   画成 tokens.chart.pointOutOfRange 灰色空心三角（形状与颜色都不同；点详情
+ *   仍显示真实数值，见 growthModel.ts）；
+ * - 参考线颜色来自 tokens（不随主题变化的是 PERCENTILE_LINES 的次序），冒烟
+ *   脚本按 light/dark 两套 RGB 在 growth-chart 区域内做像素统计，证明线真的
+ *   画出来了（SVG 不进无障碍树，像素证据是唯一可靠的验证通道）；
  * - 无障碍：外层容器 accessibilityLabel 描述当前指标与点数；SVG 内部线条
  *   不设置任何 accessibility 属性——react-native-svg 元素默认不进入
  *   无障碍树，纯装饰线条对读屏器不可见（符合本页设计）。
@@ -37,21 +41,8 @@ import {
 import { spacing } from '../theme/tokens.ts';
 import { useTokens } from '../theme/useTokens.ts';
 
-/** 参考线固定配色（P3/P15/P50/P85/P97）：紫 / 青 / 玫瑰(主色) / 琥珀 / 蓝 */
-const LINE_COLORS: ReadonlyArray<string> = [
-  '#7B4EA8',
-  '#1E7874',
-  '#C33F58',
-  '#B45309',
-  '#2563EB',
-];
 /** P50 在 PERCENTILE_LINES 里的下标（最醒目的一条：实线 + 加粗） */
 const P50_INDEX = 2;
-
-/** 测量点固定色：琥珀实心圆（浅/深主题都可见；与所有参考线颜色不同） */
-const POINT_COLOR = '#FFB020';
-/** 超出范围的测量点：灰色空心三角（与正常点形状、颜色都不同） */
-const OUT_OF_RANGE_COLOR = '#9CA3AF';
 
 export function GrowthChart({
   indicator,
@@ -73,6 +64,15 @@ export function GrowthChart({
 }) {
   const { tokens } = useTokens();
   const window = useWindowDimensions();
+
+  // 参考线色（PERCENTILE_LINES 顺序），同一颜色兼作线尾标签文字色
+  const lineColors: ReadonlyArray<string> = [
+    tokens.chart.lines.p3,
+    tokens.chart.lines.p15,
+    tokens.chart.lines.p50,
+    tokens.chart.lines.p85,
+    tokens.chart.lines.p97,
+  ];
 
   const svgWidth = Math.max(240, window.width - spacing.lg * 2);
   const svgHeight = 320;
@@ -128,7 +128,7 @@ export function GrowthChart({
             key={PERCENTILE_LINES[li]}
             points={pts}
             fill="none"
-            stroke={LINE_COLORS[li]}
+            stroke={lineColors[li]}
             strokeWidth={li === P50_INDEX ? 3 : 1.5}
             strokeDasharray={li === P50_INDEX ? undefined : '5,4'}
           />
@@ -140,7 +140,7 @@ export function GrowthChart({
             key={`label-${pct}`}
             x={lineLabel(li).x}
             y={lineLabel(li).y}
-            fill={LINE_COLORS[li]}
+            fill={lineColors[li]}
             fontSize={11}
             fontWeight="bold"
             textAnchor="start">
@@ -197,8 +197,8 @@ export function GrowthChart({
                 cx={cx}
                 cy={cy}
                 r={selected ? 8 : 5}
-                fill={POINT_COLOR}
-                stroke={selected ? tokens.primary : '#FFFFFF'}
+                fill={tokens.chart.point}
+                stroke={selected ? tokens.primary : tokens.surface}
                 strokeWidth={selected ? 2.5 : 1.5}
                 onPress={() => onSelectPoint(selected ? null : p.recordId)}
               />
@@ -209,7 +209,7 @@ export function GrowthChart({
               key={p.recordId}
               points={`${cx},${cy - 7} ${cx - 7},${cy + 6} ${cx + 7},${cy + 6}`}
               fill="none"
-              stroke={OUT_OF_RANGE_COLOR}
+              stroke={tokens.chart.pointOutOfRange}
               strokeWidth={2}
               onPress={() => onSelectPoint(selected ? null : p.recordId)}
             />

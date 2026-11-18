@@ -2,7 +2,9 @@
  * 设计 token（light / dark 双主题）。
  *
  * ⚠️ 色值约束：下列所有色值均经过 WCAG 2.x 对比度计算——正文文本对比度 ≥ 4.5，
- * 大字 / 图形对比度 ≥ 3。**不要凭美观直觉修改任何色值**；需要调整时必须重新算对比度。
+ * 大字 / 图形对比度 ≥ 3。chart 组的 lines（同时是标签文字色）与 point /
+ * pointOutOfRange 统一按 ≥ 4.5 守卫（见 ChartTokens 注释）。**不要凭美观直觉
+ * 修改任何色值**；需要调整时必须重新算对比度。
  *
  * light / dark 两套 token 的 key 完全一致，只有值不同；用 getTokens(colorScheme) 取表。
  */
@@ -12,6 +14,24 @@ export interface GroupTokens {
   tint: string;
   /** 深色强调（图标 / 强调文字） */
   deep: string;
+}
+
+/** 生长曲线图（GrowthChart）专用色 */
+export interface ChartTokens {
+  /** 5 条参考线（PERCENTILE_LINES 顺序 P3/P15/P50/P85/P97），色相彼此拉开；
+   *  同一颜色也用作线尾 P* 标签的文字色，因此对图表背景（surface）≥ 4.5 */
+  lines: {
+    p3: string;
+    p15: string;
+    p50: string;
+    p85: string;
+    p97: string;
+  };
+  /** 范围内的测量点（实心圆）。图形，按 ≥ 4.5 守卫（高于图形最低线 3.0：
+   *  它是图表的视觉焦点、承载「测量值在哪」的关键语义，且可达候选无额外代价） */
+  point: string;
+  /** 超出 y 范围被夹到边缘的测量点（灰色空心三角，弱化显示） */
+  pointOutOfRange: string;
 }
 
 export interface ThemeTokens {
@@ -44,6 +64,8 @@ export interface ThemeTokens {
     /** 年龄行 */
     textSecondary: string;
   };
+  /** 生长曲线图专用色（lines 同时是标签文字色，对 surface ≥ 4.5） */
+  chart: ChartTokens;
 }
 
 export const lightTokens: ThemeTokens = {
@@ -71,6 +93,17 @@ export const lightTokens: ThemeTokens = {
     textPrimary: '#1F2328',
     textSecondary: '#3F4652',
   },
+  chart: {
+    lines: {
+      p3: '#7B4EA8',
+      p15: '#1E7874',
+      p50: '#C33F58',
+      p85: '#B45309',
+      p97: '#2563EB',
+    },
+    point: '#8F5200',
+    pointOutOfRange: '#6B7280',
+  },
 };
 
 export const darkTokens: ThemeTokens = {
@@ -97,6 +130,17 @@ export const darkTokens: ThemeTokens = {
     gradEnd: '#2E2320',
     textPrimary: '#ECEDEF',
     textSecondary: '#A9B0BA',
+  },
+  chart: {
+    lines: {
+      p3: '#A587C4',
+      p15: '#62A09E',
+      p50: '#D07874',
+      p85: '#B78B5C',
+      p97: '#848FD7',
+    },
+    point: '#FFB020',
+    pointOutOfRange: '#9CA3AF',
   },
 };
 

@@ -10,7 +10,7 @@ import { type ThemeTokens, darkTokens, lightTokens } from '../src/theme/tokens.t
  * 色值全部从 src/theme/tokens.ts **读取**（不抄数字进测试）：任何人改动色板，
  * 这个测试都会用 WCAG 2.x 公式重算并拦截不达标的组合。
  *
- * 覆盖的配对（light / dark 各一套，共 64 对）：
+ * 覆盖的配对（light / dark 各一套，共 78 对）：
  *  - textPrimary / textSecondary / textMuted 压在 bg / surface / sunken 上 ≥ 4.5（正文）
  *  - onPrimary 压在 primary 上 ≥ 4.5（按钮文字）
  *  - light：每个分组 deep 压在对应 tint 上、以及压在 bg 上 ≥ 4.5
@@ -19,6 +19,10 @@ import { type ThemeTokens, darkTokens, lightTokens } from '../src/theme/tokens.t
  *  - 头区 hero.textPrimary / hero.textSecondary 压在渐变两端与中点 ≥ 4.5
  *    （中点 = LinearGradient 的 sRGB 逐通道插值中点）
  *  - primary 压在 bg / surface 上 ≥ 3.0（图形 / 大字对比，WCAG 1.4.11）
+ *  - 图表色（chart）：lines 5 色 / point / pointOutOfRange 压在 surface 上
+ *    ≥ 4.5（lines 同色兼作线尾 P* 标签文字；point / pointOutOfRange 是图形，
+ *    但按 ≥ 4.5 统一守卫——测量点是图表视觉焦点，图形最低线 3.0 余量不足）。
+ *    图表背景 = 图表卡片底 = surface（GrowthChart 容器 backgroundColor）。
  *
  * 容差：断言为 `ratio + 1e-9 >= required`——只吸收浮点运算误差，不做任何
  * 实质放宽（对比度按惯例保留两位小数报告）。
@@ -65,7 +69,7 @@ const TEXT_RATIO = 4.5;
 const GRAPHIC_RATIO = 3.0;
 const EPSILON = 1e-9;
 
-test('对比度回归守卫：tokens 全部 64 对配对达到 WCAG 要求', () => {
+test('对比度回归守卫：tokens 全部 78 对配对达到 WCAG 要求', () => {
   const failures: string[] = [];
   let checked = 0;
 
@@ -104,15 +108,21 @@ test('对比度回归守卫：tokens 全部 64 对配对达到 WCAG 要求', () 
     for (const bgKey of ['bg', 'surface'] as const) {
       check(scheme, 'primary', t.primary, bgKey, t[bgKey], GRAPHIC_RATIO);
     }
+    // 图表色压在图表卡片底 surface 上（5 + 2 对）
+    for (const lineKey of ['p3', 'p15', 'p50', 'p85', 'p97'] as const) {
+      check(scheme, `chart.lines.${lineKey}`, t.chart.lines[lineKey], 'surface', t.surface, TEXT_RATIO);
+    }
+    check(scheme, 'chart.point', t.chart.point, 'surface', t.surface, TEXT_RATIO);
+    check(scheme, 'chart.pointOutOfRange', t.chart.pointOutOfRange, 'surface', t.surface, TEXT_RATIO);
   };
 
   checkScheme('light', lightTokens, 'bg');
   checkScheme('dark', darkTokens, 'surface');
 
-  // 两个 scheme 各 32 对 = 64 对；若 tokens.ts 新增/删减分组键，配对数会变化，
+  // 两个 scheme 各 39 对 = 78 对；若 tokens.ts 新增/删减分组键，配对数会变化，
   // 这里断言计数防止「漏检」静默发生（新增键自动被上面的循环覆盖，但计数锚点
   // 保证有人改结构时必须回来看这份清单）。
-  assert.equal(checked, 64, `配对数应为 64（两套各 32），实际 ${checked}`);
+  assert.equal(checked, 78, `配对数应为 78（两套各 39），实际 ${checked}`);
   assert.equal(
     failures.length,
     0,

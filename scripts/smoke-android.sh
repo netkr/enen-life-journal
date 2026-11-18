@@ -1661,10 +1661,13 @@ echo "      growth chart evidence: $shot_growth"
 
 # --- pixel evidence for the reference lines (SVG does not enter the a11y tree,
 # so uiautomator CANNOT see the curves — pixels are the only honest channel).
-# The five line colors are fixed constants in GrowthChart.tsx (not theme
-# tokens); the P50 count must exceed a lower bound derived from the MEASURED
-# chart width (a solid 3px line spans ~80% of the plot width, so anything below
-# chartW/8 means the line is not actually drawn).
+# The line colors come from tokens.chart (light/dark variants; the chart follows
+# the app theme, which during the growth step is themeMode='system' -> the
+# system night mode), so BOTH palettes are scanned and the per-color count is
+# the sum of the light+dark hits (the two palettes are far apart in RGB, no
+# overlap within the ±24 tolerance); the P50 count must exceed a lower bound
+# derived from the MEASURED chart width (a solid 3px line spans ~80% of the
+# plot width, so anything below chartW/8 means the line is not actually drawn).
 chart_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep 'resource-id="growth-chart"' | head -1)"
 chart_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$chart_node")"
 if [ -z "$chart_bounds" ]; then
@@ -1701,15 +1704,26 @@ x1, y1, x2, y2 = (int(v) for v in sys.argv[2:6])
 if not (0 <= x1 < x2 <= w and 0 <= y1 < y2 <= h):
     raise SystemExit(f"FAIL: chart bounds [{x1},{y1}][{x2},{y2}] outside frame {w}x{h}")
 
-# GrowthChart.tsx 固定参考线配色 + 测量点琥珀色（RGB，容差 ±24/通道；
-# 抗锯齿边缘像素向背景过渡，线芯像素始终精确命中）
+# GrowthChart.tsx 的 tokens.chart 配色（RGB，容差 ±24/通道；抗锯齿边缘像素向
+# 背景过渡，线芯像素始终精确命中）。L/D 后缀 = light/dark 变体，两套同扫、
+# 各颜色计数取二者之和（两套色值 RGB 相距远，±24 容差内无重叠）：
+#   light: p3 #7B4EA8  p15 #1E7874  p50 #C33F58  p85 #B45309  p97 #2563EB
+#          point #8F5200
+#   dark:  p3 #A587C4  p15 #62A09E  p50 #D07874  p85 #B78B5C  p97 #848FD7
+#          point #FFB020
 COLORS = [
-    ('P3',   (0x7B, 0x4E, 0xA8)),
-    ('P15',  (0x1E, 0x78, 0x74)),
-    ('P50',  (0xC3, 0x3F, 0x58)),
-    ('P85',  (0xB4, 0x53, 0x09)),
-    ('P97',  (0x25, 0x63, 0xEB)),
-    ('point', (0xFF, 0xB0, 0x20)),
+    ('P3L',   (0x7B, 0x4E, 0xA8)),
+    ('P3D',   (0xA5, 0x87, 0xC4)),
+    ('P15L',  (0x1E, 0x78, 0x74)),
+    ('P15D',  (0x62, 0xA0, 0x9E)),
+    ('P50L',  (0xC3, 0x3F, 0x58)),
+    ('P50D',  (0xD0, 0x78, 0x74)),
+    ('P85L',  (0xB4, 0x53, 0x09)),
+    ('P85D',  (0xB7, 0x8B, 0x5C)),
+    ('P97L',  (0x25, 0x63, 0xEB)),
+    ('P97D',  (0x84, 0x8F, 0xD7)),
+    ('pointL', (0x8F, 0x52, 0x00)),
+    ('pointD', (0xFF, 0xB0, 0x20)),
 ]
 TOL = 24
 counts = {name: 0 for name, _ in COLORS}
@@ -1729,17 +1743,23 @@ PYEOF
   exit 1
 }
 echo "      pixel counts inside growth-chart bounds ($cx1,$cy1)-($cx2,$cy2): $pix_line"
-p50_count="$(sed -E -n 's/.*P50=([0-9]+).*/\1/p' <<<"$pix_line")"
-point_count="$(sed -E -n 's/.*point=([0-9]+).*/\1/p' <<<"$pix_line")"
+p50_light="$(sed -E -n 's/.*P50L=([0-9]+).*/\1/p' <<<"$pix_line")"
+p50_dark="$(sed -E -n 's/.*P50D=([0-9]+).*/\1/p' <<<"$pix_line")"
+point_light="$(sed -E -n 's/.*pointL=([0-9]+).*/\1/p' <<<"$pix_line")"
+point_dark="$(sed -E -n 's/.*pointD=([0-9]+).*/\1/p' <<<"$pix_line")"
+# the python block prints every name=NN (0 included); default missing to 0
+# only as arithmetic hygiene, never to pass a scan that aborted
+p50_count=$(( ${p50_light:-0} + ${p50_dark:-0} ))
+point_count=$(( ${point_light:-0} + ${point_dark:-0} ))
 chart_w=$((cx2 - cx1))
 p50_bound=$((chart_w / 8))
 [ "$p50_bound" -lt 30 ] && p50_bound=30
-if [ -z "$p50_count" ] || [ "$p50_count" -le "$p50_bound" ]; then
-  echo "FAIL: P50-colored pixels = ${p50_count:-0}, expected > ${p50_bound} (lower bound = max(30, chartW/8), chartW=${chart_w}px) — the reference line is not drawn" >&2
+if [ "$p50_count" -le "$p50_bound" ]; then
+  echo "FAIL: P50-colored pixels = ${p50_count} (light+dark sum), expected > ${p50_bound} (lower bound = max(30, chartW/8), chartW=${chart_w}px) — the reference line is not drawn" >&2
   exit 1
 fi
-if [ -z "$point_count" ] || [ "$point_count" -le 0 ]; then
-  echo "FAIL: data-point-colored (amber) pixels = ${point_count:-0}, expected > 0 — the measurement point is not drawn" >&2
+if [ "$point_count" -le 0 ]; then
+  echo "FAIL: data-point-colored pixels = ${point_count} (light+dark sum), expected > 0 — the measurement point is not drawn" >&2
   exit 1
 fi
 echo "      pixel evidence: P50 line ${p50_count}px > bound ${p50_bound}px, data point ${point_count}px > 0: OK"
