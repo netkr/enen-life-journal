@@ -10,9 +10,11 @@
 import { usePathname, router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { initDatabase } from '../src/db/expoAdapter.ts';
+import { spacing } from '../src/theme/tokens.ts';
 import { useAppStore } from '../src/store/useAppStore.ts';
 import { useTokens } from '../src/theme/useTokens.ts';
 
@@ -30,7 +32,10 @@ export default function RootLayout() {
   const baby = useAppStore((s) => s.baby);
   const storeError = useAppStore((s) => s.error);
   const initStore = useAppStore((s) => s.init);
+  const disclaimerSeen = useAppStore((s) => s.disclaimerSeen);
+  const dismissDisclaimer = useAppStore((s) => s.dismissDisclaimer);
   const pathname = usePathname();
+  const insets = useSafeAreaInsets();
 
   useEffect(() => {
     try {
@@ -79,6 +84,14 @@ export default function RootLayout() {
   // 引导跳转尚未落地时，用加载态盖住首页，防止「首页闪一下再跳」
   const coveringForOnboarding = needsOnboarding && !pathname.startsWith('/profile');
 
+  /**
+   * 首次启动一次性免责提示（M5b，非阻塞）：只在首页之上显示一条横幅，
+   * 不遮挡、不阻断使用；点「知道了」写入 disclaimerSeen='1' 后永久消失。
+   * 首启会先引导去档案页（pathname=/profile），回到首页时才出现。
+   */
+  const showDisclaimerBanner =
+    dbPhase.phase === 'ready' && !coveringForOnboarding && !disclaimerSeen && pathname === '/';
+
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bg }}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
@@ -95,6 +108,8 @@ export default function RootLayout() {
         <Stack.Screen name="data" options={{ headerShown: false }} />
         {/* 设置（M5a）：深色模式 + 时间格式，页面自绘头部 */}
         <Stack.Screen name="settings" options={{ headerShown: false }} />
+        {/* 关于（M5b）：版本 / 隐私 / 免责声明 / 数据来源 / 开源许可，页面自绘头部 */}
+        <Stack.Screen name="about" options={{ headerShown: false }} />
       </Stack>
       {coveringForOnboarding && (
         <View
@@ -102,6 +117,24 @@ export default function RootLayout() {
           style={[StyleSheet.absoluteFill, styles.center, { backgroundColor: tokens.bg }]}>
           <ActivityIndicator size="large" testID="db-loading" />
           <Text style={[styles.loadingText, { color: tokens.textSecondary }]}>正在准备…</Text>
+        </View>
+      )}
+      {showDisclaimerBanner && (
+        <View
+          testID="disclaimer-banner"
+          style={[
+            styles.disclaimerBanner,
+            { top: insets.top + spacing.sm, backgroundColor: tokens.surface, borderColor: tokens.border },
+          ]}>
+          <Text style={[styles.disclaimerText, { color: tokens.textPrimary }]}>
+            本应用不是医疗器械，不提供医疗建议；生长曲线仅作参考，健康问题请咨询医生。所有数据仅保存在本机。
+          </Text>
+          <Pressable
+            testID="disclaimer-dismiss"
+            onPress={dismissDisclaimer}
+            style={[styles.disclaimerButton, { backgroundColor: tokens.primary }]}>
+            <Text style={[styles.disclaimerButtonText, { color: tokens.onPrimary }]}>知道了</Text>
+          </Pressable>
         </View>
       )}
     </View>
@@ -126,5 +159,32 @@ const styles = StyleSheet.create({
   errorText: {
     fontSize: 14,
     textAlign: 'center',
+  },
+  disclaimerBanner: {
+    position: 'absolute',
+    left: spacing.lg,
+    right: spacing.lg,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.md,
+    // 盖在全部路由之上（含首启引导覆盖层），但只占一条横幅的高度，不阻断使用
+    elevation: 8,
+  },
+  disclaimerText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  disclaimerButton: {
+    borderRadius: 999,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  disclaimerButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
   },
 });

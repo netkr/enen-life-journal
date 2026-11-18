@@ -74,6 +74,14 @@ export default function MineScreen() {
         onPress={() => router.push('/settings')}>
         <Text style={[styles.linkText, { color: tokens.primary }]}>设置（外观 / 时间格式）</Text>
       </Pressable>
+
+      {/* 关于入口（M5b）：版本 / 隐私 / 免责声明 / 数据来源 / 开源许可 */}
+      <Pressable
+        testID="mine-about-link"
+        style={[styles.linkRow, { backgroundColor: tokens.surface, borderColor: tokens.border }]}
+        onPress={() => router.push('/about')}>
+        <Text style={[styles.linkText, { color: tokens.primary }]}>关于（版本 / 隐私 / 免责声明）</Text>
+      </Pressable>
     </View>
   );
 }

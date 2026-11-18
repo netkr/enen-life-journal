@@ -115,6 +115,10 @@ export interface AppState {
   setThemeMode: (mode: AppSettings['themeMode']) => void;
   /** 设置时间格式：写库 + 立即更新内存 */
   setTimeFormat: (format: AppSettings['timeFormat']) => void;
+  /** 免责声明是否已确认（M5b）：settings 表 disclaimerSeen='1' 即视为已看过 */
+  disclaimerSeen: boolean;
+  /** 确认免责声明（首次启动横幅的「知道了」）：写库 disclaimerSeen='1' 并更新内存 */
+  dismissDisclaimer: () => void;
 }
 
 function errorMessage(e: unknown): string {
@@ -171,11 +175,19 @@ export const useAppStore = create<AppState>()((set) => ({
   growthRecords: [],
   error: null,
   settings: DEFAULT_SETTINGS,
+  disclaimerSeen: false,
 
   init: () => {
     try {
-      const settings = parseSettings(getAllSettings(getDb()));
-      set({ ...loadFromDb(), settings, ready: true, error: null });
+      const all = getAllSettings(getDb());
+      const settings = parseSettings(all);
+      set({
+        ...loadFromDb(),
+        settings,
+        disclaimerSeen: all.disclaimerSeen === '1',
+        ready: true,
+        error: null,
+      });
     } catch (e) {
       // 读取失败：ready 置 true 让界面不再停在加载态，错误交由 UI 呈现
       set({ ready: true, error: errorMessage(e) });
@@ -309,5 +321,16 @@ export const useAppStore = create<AppState>()((set) => ({
       return;
     }
     set((s) => ({ settings: { ...s.settings, timeFormat: format } }));
+  },
+
+  dismissDisclaimer: () => {
+    try {
+      setSetting(getDb(), 'disclaimerSeen', '1');
+    } catch (e) {
+      set({ error: errorMessage(e) });
+      return;
+    }
+    // 先持久化再更新内存：即使写库失败也让横幅保持显示（与设置项同策略）
+    set({ disclaimerSeen: true });
   },
 }));

@@ -36,6 +36,17 @@
 # timeline's record rows (上午/下午 under '12', plain HH:mm under '24').
 # SMOKE_NIGHT=1 forces system-level dark (cmd uimode night yes, restored to
 # no on exit) so themeMode='system' also exercises the dark palette.
+# M5b additions: a one-time first-launch disclaimer banner on the HOME tab
+# (root-layout overlay, testID disclaimer-banner) — the emulator's pm clear
+# wipes the persisted disclaimerSeen setting, so every emulator run sees it;
+# [6b] dismisses it via disclaimer-dismiss (writes disclaimerSeen='1') BEFORE
+# any later step (card taps, pixel diffs, luminance scans) can be affected.
+# A reused device that already dismissed it takes the has_testid-free path.
+# The mine page also gains an 关于 entry (mine-about-link) -> the new about
+# screen asserts: about-version matches ^vX.Y.Z (N)$ (read from
+# expo-constants, proving app.json's version/versionCode reached the build),
+# about-privacy + about-disclaimer present, about-sources contains WHO, a
+# status-bar guard on the about page, and an about-page screenshot.
 #
 # Usage: scripts/smoke-android.sh [serial]   (default serial: emulator-5554)
 # Env overrides: ADB_BIN, SMOKE_NIGHT=1
@@ -543,6 +554,32 @@ if [ -z "$hero_age_text" ] || ! grep -qE '[0-9]+岁|[0-9]+个月|[0-9]+天' <<<"
   exit 1
 fi
 echo "      hero-age '$hero_age_text' matches age pattern: OK"
+
+# --- [6b/13] one-time first-launch disclaimer banner (M5b) ---
+# The emulator's pm clear wipes the persisted disclaimerSeen setting, so EVERY
+# emulator run sees the banner on the home tab; a reused device that already
+# dismissed it does not. Dismiss it HERE so no later step (card taps, the [10]
+# pixel diff, the [11f] luminance scans, status-bar guards) can be affected by
+# the overlay. The banner is home-only (it disappears on every other route).
+echo "[6b/13] one-time first-launch disclaimer banner ..."
+if has_testid disclaimer-banner; then
+  echo "      disclaimer-banner present -> tapping disclaimer-dismiss"
+  if ! tap_testid disclaimer-dismiss; then
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  sleep 1
+  if ! fresh_dump; then
+    exit 1
+  fi
+  if ! assert_testid_absent "$ui_xml" disclaimer-banner; then
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  echo "      disclaimer-banner dismissed (disclaimerSeen='1' persisted): OK"
+else
+  echo "      disclaimer-banner not shown (already dismissed on this device): OK"
+fi
 
 # --- [7/13] DB assertions on the 我的 tab ---
 # db-user-version "schema v1" + db-activity-types "活动类型 23" are the only
@@ -2335,6 +2372,90 @@ if has_testid mine-settings-link; then
   echo "      settings restored (themeMode=system, timeFormat=system): OK"
 fi
 
+# --- [11g/13] about page (M5b): mine entry -> version/privacy/disclaimer/sources ---
+echo "[11g/13] about page: mine-about-link -> about-screen asserts ..."
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" mine-about-link; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      mine-about-link present: OK"
+if ! tap_testid mine-about-link; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" about-screen; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      about-screen present: OK"
+
+# status-bar guard: about page (self-drawn header, at rest)
+if ! assert_no_clickable_in_status_bar "about"; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+
+# Version text must be exactly "vX.Y.Z (N)": it is read from expo-constants
+# (app.json embedded at build time), so this also proves the version bump
+# really reached the installed APK. Shape-only: the value changes per release.
+about_version_text="$(text_of_testid about-version)"
+if ! grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+ \([0-9]+\)$' <<<"$about_version_text"; then
+  echo "FAIL: about-version '$about_version_text' does not match ^v[0-9]+\.[0-9]+\.[0-9]+ \([0-9]+\)$" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      about-version '$about_version_text' matches the vMAJOR.MINOR.PATCH (code) shape: OK"
+
+if ! assert_testid_exists "$ui_xml" about-privacy; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" about-disclaimer; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" about-sources; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+# about-sources may render as a multi-line Text node -> flatten-extract first
+# (same trick as the timeline day-summary asserts), then require WHO.
+sources_text="$(text_of_testid_flat about-sources)"
+if ! grep -qF 'WHO' <<<"$sources_text"; then
+  echo "FAIL: about-sources '$sources_text' does not contain WHO" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      about-privacy / about-disclaimer present, about-sources contains WHO: OK"
+
+# visual evidence: the about page
+shot_about="$OUT_DIR/about-page-$(date +%Y%m%d-%H%M%S).png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-about.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-about.png "$shot_about" >/dev/null
+echo "      about page evidence: $shot_about"
+
+if ! tap_testid about-back; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" mine-data-link; then
+  echo "FAIL: about-back did not return to the mine tab (mine-data-link missing)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      about-back -> mine tab: OK"
+
 # --- [12/13] crash / ANR check in logcat (snapshot before exit) ---
 # Pattern is intentionally narrower than 'FATAL|AndroidRuntime|ANR|Force finishing':
 #  - our own adb shell tools (uiautomator/am/dumpsys) emit benign D/I 'AndroidRuntime'
@@ -2361,4 +2482,4 @@ if [ -n "$fail_reason" ]; then
   exit 1
 fi
 
-echo "PASS: install/launch/onboarding-or-state-aware/hero+age/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / $shot"
+echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / $shot"
