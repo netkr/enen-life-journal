@@ -16,7 +16,7 @@
 
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { GrowthChart } from '../src/components/GrowthChart.tsx';
@@ -32,7 +32,8 @@ import {
 import type { Indicator } from '../src/logic/who.ts';
 import { ageTextFor } from '../src/logic/age.ts';
 import { useAppStore } from '../src/store/useAppStore.ts';
-import { fontSize, fontWeight, getTokens, radius, spacing } from '../src/theme/tokens.ts';
+import { fontSize, fontWeight, radius, spacing } from '../src/theme/tokens.ts';
+import { useTokens } from '../src/theme/useTokens.ts';
 
 /** 指标选项卡（testID 后缀 + 指标 key） */
 const TABS: ReadonlyArray<{ key: string; indicator: Indicator }> = [
@@ -42,7 +43,7 @@ const TABS: ReadonlyArray<{ key: string; indicator: Indicator }> = [
 ];
 
 export default function GrowthScreen() {
-  const tokens = getTokens(useColorScheme());
+  const { tokens } = useTokens();
   const insets = useSafeAreaInsets();
   const baby = useAppStore((s) => s.baby);
   const growthRecords = useAppStore((s) => s.growthRecords);

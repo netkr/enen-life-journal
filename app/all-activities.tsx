@@ -10,17 +10,18 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { iconNameFor } from '../src/components/iconMap.ts';
 import { getDb } from '../src/db/expoAdapter.ts';
 import { listActivityTypes } from '../src/db/queries.ts';
 import type { ActivityTypeRow } from '../src/db/types.ts';
-import { fontSize, fontWeight, getTokens, groupColor, radius, spacing } from '../src/theme/tokens.ts';
+import { fontSize, fontWeight, groupColor, radius, spacing } from '../src/theme/tokens.ts';
+import { useTokens } from '../src/theme/useTokens.ts';
 
 export default function AllActivitiesScreen() {
-  const tokens = getTokens(useColorScheme());
+  const { tokens } = useTokens();
   const insets = useSafeAreaInsets();
   // 根布局保证进入任何路由前 DB 已初始化；首帧同步读一次，聚焦时重读
   const [types, setTypes] = useState<ActivityTypeRow[]>(() => {

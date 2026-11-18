@@ -3,10 +3,11 @@
  * 已知键（DETAIL_PILL_OPTIONS）渲染胶囊选项，其余键渲染文本输入。
  */
 
-import { Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { DETAIL_PILL_OPTIONS, detailLabel } from './recordSchema.ts';
-import { fontSize, getTokens, radius, spacing } from '../theme/tokens.ts';
+import { fontSize, radius, spacing } from '../theme/tokens.ts';
+import { useTokens } from '../theme/useTokens.ts';
 
 /** 单个 detail 字段；testID 统一为 field-<key>（胶囊组挂在整组容器上） */
 export function DetailField({
@@ -18,7 +19,7 @@ export function DetailField({
   value: string;
   onChange: (v: string) => void;
 }) {
-  const tokens = getTokens(useColorScheme());
+  const { tokens } = useTokens();
   const options = DETAIL_PILL_OPTIONS[detailKey];
   return (
     <View style={styles.wrap}>

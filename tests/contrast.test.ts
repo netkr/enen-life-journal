@@ -1,0 +1,121 @@
+/// <reference types="node" />
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { type ThemeTokens, darkTokens, lightTokens } from '../src/theme/tokens.ts';
+
+/**
+ * 对比度回归守卫（M5a，经验沉淀「对比度必须复算」的自动化形式）。
+ *
+ * 色值全部从 src/theme/tokens.ts **读取**（不抄数字进测试）：任何人改动色板，
+ * 这个测试都会用 WCAG 2.x 公式重算并拦截不达标的组合。
+ *
+ * 覆盖的配对（light / dark 各一套，共 64 对）：
+ *  - textPrimary / textSecondary / textMuted 压在 bg / surface / sunken 上 ≥ 4.5（正文）
+ *  - onPrimary 压在 primary 上 ≥ 4.5（按钮文字）
+ *  - light：每个分组 deep 压在对应 tint 上、以及压在 bg 上 ≥ 4.5
+ *    dark：每个分组 deep 压在对应 tint 上、以及压在 surface 上 ≥ 4.5
+ *    （dark 的 deep 即深色下的分组 glyph：图标 / 强调文字）
+ *  - 头区 hero.textPrimary / hero.textSecondary 压在渐变两端与中点 ≥ 4.5
+ *    （中点 = LinearGradient 的 sRGB 逐通道插值中点）
+ *  - primary 压在 bg / surface 上 ≥ 3.0（图形 / 大字对比，WCAG 1.4.11）
+ *
+ * 容差：断言为 `ratio + 1e-9 >= required`——只吸收浮点运算误差，不做任何
+ * 实质放宽（对比度按惯例保留两位小数报告）。
+ */
+
+/** WCAG 2.x 相对亮度：sRGB 通道线性化后按 0.2126/0.7152/0.0722 加权 */
+function luminance(hex: string): number {
+  const m = /^#([0-9a-fA-F]{6})$/.exec(hex);
+  assert.ok(m !== null, `色值不是 6 位 hex：${hex}`);
+  const int = parseInt(m[1], 16);
+  const channels = [(int >> 16) & 0xff, (int >> 8) & 0xff, int & 0xff];
+  const [r, g, b] = channels.map((c) => {
+    const x = c / 255;
+    return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG 对比度比值（亮者加 0.05 作分子） */
+function contrastRatio(fgHex: string, bgHex: string): number {
+  const l1 = luminance(fgHex);
+  const l2 = luminance(bgHex);
+  const [hi, lo] = l1 >= l2 ? [l1, l2] : [l2, l1];
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** 渐变中点色：LinearGradient 在 sRGB 空间逐通道线性插值，中点即两端的均值 */
+function gradientMidpoint(startHex: string, endHex: string): string {
+  const parse = (hex: string): number[] => {
+    const m = /^#([0-9a-fA-F]{6})$/.exec(hex);
+    assert.ok(m !== null, `色值不是 6 位 hex：${hex}`);
+    const int = parseInt(m[1], 16);
+    return [(int >> 16) & 0xff, (int >> 8) & 0xff, int & 0xff];
+  };
+  const a = parse(startHex);
+  const b = parse(endHex);
+  return (
+    '#' +
+    a.map((v, i) => Math.round((v + b[i]) / 2).toString(16).padStart(2, '0')).join('')
+  );
+}
+
+const TEXT_RATIO = 4.5;
+const GRAPHIC_RATIO = 3.0;
+const EPSILON = 1e-9;
+
+test('对比度回归守卫：tokens 全部 64 对配对达到 WCAG 要求', () => {
+  const failures: string[] = [];
+  let checked = 0;
+
+  const check = (scheme: string, fgLabel: string, fgHex: string, bgLabel: string, bgHex: string, required: number) => {
+    checked++;
+    const ratio = contrastRatio(fgHex, bgHex);
+    if (!(ratio + EPSILON >= required)) {
+      failures.push(
+        `${scheme}：${fgLabel}(${fgHex}) 压在 ${bgLabel}(${bgHex}) 上 = ${ratio.toFixed(2)}，要求 ≥ ${required}`,
+      );
+    }
+  };
+
+  const checkScheme = (scheme: string, t: ThemeTokens, groupSecondBase: 'bg' | 'surface') => {
+    // 正文三级文字压在三种底色上（9 对）
+    for (const textKey of ['textPrimary', 'textSecondary', 'textMuted'] as const) {
+      for (const bgKey of ['bg', 'surface', 'sunken'] as const) {
+        check(scheme, textKey, t[textKey], bgKey, t[bgKey], TEXT_RATIO);
+      }
+    }
+    // 按钮文字（1 对）
+    check(scheme, 'onPrimary', t.onPrimary, 'primary', t.primary, TEXT_RATIO);
+    // 分组强调色压在对应 tint 与第二底色上（7 × 2 对）
+    for (const key of Object.keys(t.group) as Array<keyof ThemeTokens['group']>) {
+      check(scheme, `group.${key}.deep`, t.group[key].deep, `group.${key}.tint`, t.group[key].tint, TEXT_RATIO);
+      check(scheme, `group.${key}.deep`, t.group[key].deep, groupSecondBase, t[groupSecondBase], TEXT_RATIO);
+    }
+    // 头区文字压在渐变两端与中点（2 × 3 对）
+    const mid = gradientMidpoint(t.hero.gradStart, t.hero.gradEnd);
+    for (const textKey of ['textPrimary', 'textSecondary'] as const) {
+      check(scheme, `hero.${textKey}`, t.hero[textKey], 'hero.gradStart', t.hero.gradStart, TEXT_RATIO);
+      check(scheme, `hero.${textKey}`, t.hero[textKey], 'hero.渐变中点', mid, TEXT_RATIO);
+      check(scheme, `hero.${textKey}`, t.hero[textKey], 'hero.gradEnd', t.hero.gradEnd, TEXT_RATIO);
+    }
+    // 主色形状压在 bg / surface 上（图形对比，2 对）
+    for (const bgKey of ['bg', 'surface'] as const) {
+      check(scheme, 'primary', t.primary, bgKey, t[bgKey], GRAPHIC_RATIO);
+    }
+  };
+
+  checkScheme('light', lightTokens, 'bg');
+  checkScheme('dark', darkTokens, 'surface');
+
+  // 两个 scheme 各 32 对 = 64 对；若 tokens.ts 新增/删减分组键，配对数会变化，
+  // 这里断言计数防止「漏检」静默发生（新增键自动被上面的循环覆盖，但计数锚点
+  // 保证有人改结构时必须回来看这份清单）。
+  assert.equal(checked, 64, `配对数应为 64（两套各 32），实际 ${checked}`);
+  assert.equal(
+    failures.length,
+    0,
+    `以下 ${failures.length} 对配对不达标（token 对 / 实际比值 / 要求值）：\n${failures.join('\n')}`,
+  );
+});

@@ -10,11 +10,11 @@
 import { usePathname, router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { initDatabase } from '../src/db/expoAdapter.ts';
 import { useAppStore } from '../src/store/useAppStore.ts';
-import { getTokens } from '../src/theme/tokens.ts';
+import { useTokens } from '../src/theme/useTokens.ts';
 
 type DbPhase =
   | { phase: 'loading' }
@@ -22,8 +22,8 @@ type DbPhase =
   | { phase: 'ready' };
 
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
-  const tokens = getTokens(colorScheme);
+  // useTokens 按设置（themeMode）解析生效的深浅色：'system' 跟随系统，否则强制
+  const { tokens, scheme } = useTokens();
   const [dbPhase, setDbPhase] = useState<DbPhase>({ phase: 'loading' });
 
   const ready = useAppStore((s) => s.ready);
@@ -81,7 +81,7 @@ export default function RootLayout() {
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bg }}>
-      <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
+      <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: tokens.bg } }}>
         {/* 快捷录入弹窗（M2b-2）：按 metricKind 渲染字段的模态表单 */}
         <Stack.Screen name="record/[typeId]" options={{ presentation: 'modal' }} />
@@ -93,6 +93,8 @@ export default function RootLayout() {
         <Stack.Screen name="all-activities" options={{ headerShown: false }} />
         {/* 数据管理（M4a）：导出 JSON / CSV zip、导入 JSON（按 id 合并），页面自绘头部 */}
         <Stack.Screen name="data" options={{ headerShown: false }} />
+        {/* 设置（M5a）：深色模式 + 时间格式，页面自绘头部 */}
+        <Stack.Screen name="settings" options={{ headerShown: false }} />
       </Stack>
       {coveringForOnboarding && (
         <View

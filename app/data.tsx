@@ -19,7 +19,7 @@ import * as LegacyFS from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import type { Db } from '../src/db/db.ts';
 import { getDb, getDbFileSizeBytes, writeSandboxFile } from '../src/db/expoAdapter.ts';
@@ -34,7 +34,8 @@ import {
 import { buildAllCsvFiles } from '../src/logic/csv.ts';
 import { zipFiles } from '../src/logic/zip.ts';
 import { useAppStore } from '../src/store/useAppStore.ts';
-import { fontSize, fontWeight, getTokens, radius, spacing } from '../src/theme/tokens.ts';
+import { fontSize, fontWeight, radius, spacing } from '../src/theme/tokens.ts';
+import { useTokens } from '../src/theme/useTokens.ts';
 
 /** settings 里记录最近一次导出时间的键 */
 const LAST_EXPORT_KEY = 'lastExportAt';
@@ -75,7 +76,7 @@ function errorMessage(e: unknown): string {
 }
 
 export default function DataScreen() {
-  const tokens = getTokens(useColorScheme());
+  const { tokens } = useTokens();
   const [dbSize, setDbSize] = useState<string | null>(null);
   const [needReminder, setNeedReminder] = useState(false);
   const [busy, setBusy] = useState<'json' | 'csv' | 'import' | null>(null);

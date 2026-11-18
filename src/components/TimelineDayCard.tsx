@@ -9,28 +9,19 @@
  */
 
 import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ageTextFor } from '../logic/age.ts';
-import { fmtNum, formatDurationText, lastValueText } from '../logic/format.ts';
+import { fmtNum, formatClock, formatDurationText, lastValueText } from '../logic/format.ts';
 import type { ActivityTypeRow, RecordRow } from '../db/types.ts';
+import { resolveClockFormat, useAppStore } from '../store/useAppStore.ts';
 import {
   fontSize,
   fontWeight,
-  getTokens,
   radius,
   spacing,
 } from '../theme/tokens.ts';
-
-function pad2(n: number): string {
-  return String(n).padStart(2, '0');
-}
-
-/** 毫秒 → 当地 HH:mm（明细行时间） */
-function hhmm(ms: number): string {
-  const d = new Date(ms);
-  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
+import { useTokens } from '../theme/useTokens.ts';
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'] as const;
 
@@ -81,8 +72,11 @@ export function TimelineDayCard({
   birthday: string | null;
   onEditRecord: (record: RecordRow) => void;
 }) {
-  const tokens = getTokens(useColorScheme());
+  const { tokens } = useTokens();
   const [expanded, setExpanded] = useState(false);
+  // 时间格式（M5a）：'system' 时按系统 hourCycle 解析成 12 / 24 小时制
+  const timeFormat = useAppStore((s) => s.settings.timeFormat);
+  const clockFormat = resolveClockFormat(timeFormat);
 
   const typeById = useMemo(() => new Map(types.map((t) => [t.id, t])), [types]);
 
@@ -140,7 +134,7 @@ export function TimelineDayCard({
             return (
               <Pressable key={r.id} onPress={() => onEditRecord(r)} style={styles.recRow}>
                 <Text testID={`rec-${r.id}`} style={[styles.recText, { color: tokens.textPrimary }]}>
-                  {`${hhmm(r.started_at)} ${(type?.name ?? '记录')}${value === '' ? '' : ` ${value}`}`}
+                  {`${formatClock(r.started_at, clockFormat)} ${(type?.name ?? '记录')}${value === '' ? '' : ` ${value}`}`}
                 </Text>
               </Pressable>
             );

@@ -27,9 +27,18 @@
 # (file row + the merge-semantics Alert) and 新增 2 条 is asserted; if the
 # system picker cannot be driven reliably the script falls back to asserting
 # the picker opened and says so in the PASS line.
+# M5a additions: the mine page gains a 设置（外观 / 时间格式）entry -> the
+# settings screen switches themeMode (theme-system/light/dark pills) and
+# timeFormat (timeformat-system/12/24). The theme switch is verified with
+# PIXEL evidence (mean background luminance of the settings screen must drop
+# on theme-dark and climb back on theme-light — a color change cannot be
+# asserted from the a11y tree); the time-format switch is verified on the
+# timeline's record rows (上午/下午 under '12', plain HH:mm under '24').
+# SMOKE_NIGHT=1 forces system-level dark (cmd uimode night yes, restored to
+# no on exit) so themeMode='system' also exercises the dark palette.
 #
 # Usage: scripts/smoke-android.sh [serial]   (default serial: emulator-5554)
-# Env overrides: ADB_BIN
+# Env overrides: ADB_BIN, SMOKE_NIGHT=1
 #
 # Hard rules:
 #  - NEVER uninstall; `pm clear` ONLY when ro.kernel.qemu=1 (emulator), never
@@ -146,6 +155,29 @@ if [ "$device_kind" = "emulator" ]; then
 else
   echo "      physical device: pm clear skipped (hard rule: never on real data)"
 fi
+
+# --- [3b] SMOKE_NIGHT=1 (optional): force system-level dark (ui night mode) ---
+# With night mode ON, themeMode='system' resolves to dark, so the WHOLE run
+# exercises the dark palette through the default theme path. Restored to `no`
+# on exit (trap below) so the emulator is left as we found it.
+night_restore_needed=0
+if [ "${SMOKE_NIGHT:-}" = "1" ]; then
+  echo "[3b] SMOKE_NIGHT=1 -> cmd uimode night yes (before launch) ..."
+  if "$adb_bin" -s "$serial" shell cmd uimode night yes 2>&1 | tr -d '\r' | grep -q 'Night mode'; then
+    night_restore_needed=1
+    echo "      ui night mode: ON (themeMode='system' now renders dark)"
+  else
+    echo "FAIL: cmd uimode night yes did not report success" >&2
+    exit 1
+  fi
+fi
+restore_night_mode() {
+  if [ "$night_restore_needed" -eq 1 ]; then
+    echo "      restoring ui night mode -> no (SMOKE_NIGHT cleanup)"
+    "$adb_bin" -s "$serial" shell cmd uimode night no >/dev/null 2>&1 || true
+  fi
+}
+trap restore_night_mode EXIT
 
 # --- [4/13] cold start ---
 echo "[4/13] am force-stop + am start -W ..."
@@ -386,6 +418,55 @@ assert_no_clickable_in_status_bar() {
     return 1
   fi
   echo "      status-bar guard ($label): no clickable node centered inside the ${inset}px status-bar strip: OK"
+}
+
+# --- mean background luminance of a raw screencap region ---------------------
+# Prints the mean relative luminance (0..1, WCAG weights 0.2126/0.7152/0.0722,
+# normalized by 255) of rectangle (x1,y1)-(x2,y2) in a RAW `adb exec-out
+# screencap` frame. Same frame reader as the other pixel steps (12B or 16B
+# header disambiguated by total size). Used by the [11f] settings dark-mode
+# step: the background region of the settings screen is pure tokens.bg, so its
+# mean luminance is honest pixel evidence that the theme really switched.
+mean_lum() {
+  python3 - "$1" "$2" "$3" "$4" "$5" <<'PYEOF'
+import sys, struct
+
+def read_frame(path):
+    with open(path, 'rb') as f:
+        blob = f.read()
+    if len(blob) < 12:
+        raise SystemExit(f"FAIL: {path}: only {len(blob)} bytes, no screencap header")
+    w, h, fmt = struct.unpack('<III', blob[:12])
+    if not (0 < w < 20000 and 0 < h < 20000):
+        raise SystemExit(f"FAIL: {path}: implausible header {w}x{h} fmt={fmt}")
+    payload = None
+    for hdr_bytes in (16, 12):
+        if len(blob) == hdr_bytes + w * h * 4:
+            payload = blob[hdr_bytes:]
+            break
+    if payload is None:
+        raise SystemExit(
+            f"FAIL: {path}: size {len(blob)}B matches neither 12+{w * h * 4}B "
+            f"nor 16+{w * h * 4}B for {w}x{h} fmt={fmt}")
+    return w, h, payload
+
+w, h, pix = read_frame(sys.argv[1])
+x1, y1, x2, y2 = (int(v) for v in sys.argv[2:6])
+x2 = min(x2, w)
+y2 = min(y2, h)
+if not (0 <= x1 < x2 <= w and 0 <= y1 < y2 <= h):
+    raise SystemExit(f"FAIL: region [{x1},{y1}][{x2},{y2}] outside frame {w}x{h}")
+total = 0.0
+n = 0
+stride = w * 4
+for y in range(y1, y2):
+    off = y * stride + x1 * 4
+    row = pix[off:off + (x2 - x1) * 4]
+    for px in range(0, len(row), 4):
+        total += 0.2126 * row[px] + 0.7152 * row[px + 1] + 0.0722 * row[px + 2]
+        n += 1
+print(f"{(total / (n * 255)) if n else 0.0:.4f}")
+PYEOF
 }
 
 # --- [6/13] first-run onboarding (STATE-AWARE) -> home hero asserts ---
@@ -1803,7 +1884,12 @@ echo "      export-csv-result '$csv_result_text' ($csv_n >= 23): OK"
 
 # --- import JSON: push a SYNTHETIC minimal valid 2-record backup (never real
 # data from migration-out/), open the picker via import-json, drive DocumentsUI
-# with dump-parsed taps, confirm the merge-semantics Alert, assert 新增 2 条. ---
+# with dump-parsed taps, confirm the merge-semantics Alert, assert 新增 2 条.
+# endedAt MUST equal startedAt (instant events, the app's own invariant for
+# non-duration types): M5a run 1 measured that endedAt:null records become
+# "ongoing" after the import, and the home ongoing bar's per-second ticking
+# then blocks EVERY later uiautomator dump on the home tab (could not get idle
+# state) — exactly the [10] failure mode, self-inflicted by the fixture. ---
 import_json="$OUT_DIR/enen-smoke-import.json"
 cat > "$import_json" <<'JSON'
 {
@@ -1816,13 +1902,13 @@ cat > "$import_json" <<'JSON'
   "records": [
     {
       "id": "smoke-imp-1", "typeId": "formula", "startedAt": 1768435200000,
-      "endedAt": null, "amount": 55, "unit": "ml", "count": null, "side": null,
+      "endedAt": 1768435200000, "amount": 55, "unit": "ml", "count": null, "side": null,
       "detail": null, "note": "smoke import A", "createdAt": 1768435200000,
       "updatedAt": 1768435200000, "isDeleted": 0
     },
     {
       "id": "smoke-imp-2", "typeId": "water", "startedAt": 1768435260000,
-      "endedAt": null, "amount": 30, "unit": "ml", "count": null, "side": null,
+      "endedAt": 1768435260000, "amount": 30, "unit": "ml", "count": null, "side": null,
       "detail": null, "note": "smoke import B", "createdAt": 1768435260000,
       "updatedAt": 1768435260000, "isDeleted": 0
     }
@@ -1953,6 +2039,282 @@ else
   import_note="picker NOT reliably automated - picker-open asserted, import correctness covered by tests/backup.test.ts"
 fi
 
+# --- [11f/13] settings (M5a): mine entry -> theme dark/light PIXEL evidence ---
+# -> time format 12h/24h asserts on the timeline -> settings restored.
+# Theme switching is proven the only honest way a color change can be proven
+# from outside the app: the settings screen paints tokens.bg edge to edge, so
+# the mean relative luminance of a content-free LEFT strip of the raw
+# screencap must drop sharply on theme-dark and climb back on theme-light.
+# Thresholds derived from MEASUREMENT on this emulator (API 35, 1080x2400,
+# M5a run 1): light tokens.bg #F6F6F8 -> mean luminance 0.9653; dark
+# #121316 -> 0.0745 (ratio ~0.077). Asserts keep wide margins around those
+# anchors (dark < 0.35 x light AND < 0.30 absolute; switch-back > 2 x dark
+# AND > 0.50 absolute).
+echo "[11f/13] settings: mine-settings-link -> theme pixel evidence -> timeformat asserts ..."
+tap_testid_or_fail data-back || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" mine-settings-link; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      mine-settings-link present: OK"
+tap_testid_or_fail mine-settings-link || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" settings-screen; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      settings-screen present: OK"
+
+# status-bar guard: settings (self-drawn header, at rest)
+if ! assert_no_clickable_in_status_bar "settings"; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+
+settings_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep 'resource-id="settings-screen"' | head -1)"
+settings_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$settings_node")"
+if [ -z "$settings_bounds" ]; then
+  echo "FAIL: settings-screen node has no parsable bounds: $settings_node" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+read -r sx1 sy1 sx2 sy2 <<<"$settings_bounds"
+settings_inset="$(parse_status_inset)"
+case "$settings_inset" in
+  ''|*[!0-9]*) settings_inset=0 ;;
+esac
+# content-free strip: x = [sx1+8, sx1+40] (container/cards pad spacing.lg = 16dp
+# ~ 48px at this density, so nothing paints there), y = below the system status
+# bar, above the gesture area.
+lum_x1=$((sx1 + 8))
+lum_x2=$((sx1 + 40))
+lum_y1=$((settings_inset + 60))
+lum_y2=$((sy2 - 80))
+ts_settings="$(date +%Y%m%d-%H%M%S)"
+
+# theme-light FIRST: fixes the "before" baseline regardless of the run's system
+# mode (a SMOKE_NIGHT=1 run starts with system dark, so a naive before/after
+# dark tap would show no change; forcing light->dark->light works in both runs).
+tap_testid theme-light
+sleep 1
+shot_settings_light="$OUT_DIR/settings-light-$ts_settings.png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-settings-light.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-settings-light.png "$shot_settings_light" >/dev/null
+raw_light1="$OUT_DIR/settings-light1-$ts_settings.raw"
+"$adb_bin" -s "$serial" exec-out screencap > "$raw_light1"
+lum_light1="$(mean_lum "$raw_light1" "$lum_x1" "$lum_y1" "$lum_x2" "$lum_y2")" || {
+  echo "FAIL: mean_lum aborted on the light frame" >&2
+  exit 1
+}
+
+tap_testid theme-dark
+sleep 1
+shot_settings_dark="$OUT_DIR/settings-dark-$ts_settings.png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-settings-dark.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-settings-dark.png "$shot_settings_dark" >/dev/null
+raw_dark="$OUT_DIR/settings-dark-$ts_settings.raw"
+"$adb_bin" -s "$serial" exec-out screencap > "$raw_dark"
+lum_dark="$(mean_lum "$raw_dark" "$lum_x1" "$lum_y1" "$lum_x2" "$lum_y2")" || {
+  echo "FAIL: mean_lum aborted on the dark frame" >&2
+  exit 1
+}
+
+tap_testid theme-light
+sleep 1
+raw_light2="$OUT_DIR/settings-light2-$ts_settings.raw"
+"$adb_bin" -s "$serial" exec-out screencap > "$raw_light2"
+lum_light2="$(mean_lum "$raw_light2" "$lum_x1" "$lum_y1" "$lum_x2" "$lum_y2")" || {
+  echo "FAIL: mean_lum aborted on the switch-back frame" >&2
+  exit 1
+}
+
+echo "      background luminance (region x=$lum_x1..$lum_x2 y=$lum_y1..$lum_y2): light1=$lum_light1 dark=$lum_dark light2=$lum_light2"
+if ! awk -v d="$lum_dark" -v l="$lum_light1" 'BEGIN{exit !(d < l * 0.35 && d < 0.30)}'; then
+  echo "FAIL: dark-mode background luminance $lum_dark is not clearly below the light baseline $lum_light1 (need < 0.35x and < 0.30 abs; measured anchors: light 0.9653, dark 0.0745)" >&2
+  exit 1
+fi
+echo "      theme-dark: luminance $lum_dark << light $lum_light1: OK"
+if ! awk -v d="$lum_dark" -v l2="$lum_light2" 'BEGIN{exit !(l2 > d * 2 && l2 > 0.50)}'; then
+  echo "FAIL: switching back to light did not restore brightness: $lum_dark -> $lum_light2 (need > 2x dark and > 0.50 abs)" >&2
+  exit 1
+fi
+echo "      theme-light switch-back: luminance climbed back to $lum_light2: OK"
+
+# --- timeformat-12 -> timeline: some record's time text carries 上午/下午 ---
+tap_testid timeformat-12
+sleep 1
+tap_testid settings-back
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+home_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*首页' | head -1 || true)"
+if [ -z "$home_node" ]; then
+  echo "FAIL: 首页 tab node not found after leaving settings" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+home_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$home_node")"
+read -r tap_x1 tap_y1 tap_x2 tap_y2 <<<"$home_bounds"
+"$adb_bin" -s "$serial" shell input tap $(( (tap_x1 + tap_x2) / 2 )) $(( (tap_y1 + tap_y2) / 2 ))
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+tf_link_coords="$(scroll_until_visible home-timeline-link)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r tf_link_x tf_link_y <<<"$tf_link_coords"
+"$adb_bin" -s "$serial" shell input tap "$tf_link_x" "$tf_link_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" timeline-screen; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" "day-card-$today_ymd"; then
+  echo "FAIL: no day-card-$today_ymd on the timeline (timeformat step)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+tf_head_coords="$(center_of "$ui_xml" "day-head-$today_ymd")" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r tf_head_x tf_head_y <<<"$tf_head_coords"
+"$adb_bin" -s "$serial" shell input tap "$tf_head_x" "$tf_head_y"
+sleep 1
+if ! fresh_dump; then
+  exit 1
+fi
+tf_rec_line="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'resource-id="rec-[a-z0-9-]+"' | head -1 || true)"
+tf_rec_text="$(sed -E -n 's/.* text="([^"]*)".*/\1/p' <<<"$tf_rec_line")"
+if [ -z "$tf_rec_text" ] || ! grep -qE '上午|下午' <<<"$tf_rec_text"; then
+  echo "FAIL: timeformat-12 active but the timeline record text '$tf_rec_text' contains neither 上午 nor 下午" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      timeformat-12: timeline record text '$tf_rec_text' contains 上午/下午: OK"
+# visual evidence: the timeline in the CURRENT theme with the 12h time text
+shot_tf12="$OUT_DIR/timeline-timeformat12-$(date +%Y%m%d-%H%M%S).png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-tf12.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-tf12.png "$shot_tf12" >/dev/null
+echo "      timeformat-12 evidence: $shot_tf12"
+
+# --- timeformat-24 -> back to the timeline: the time token must be HH:mm ---
+tap_testid timeline-back
+sleep 3
+if ! fresh_dump; then
+  exit 1
+fi
+mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*我的' | head -1 || true)"
+if [ -z "$mine_node" ]; then
+  echo "FAIL: 我的 tab node not found after timeline-back (timeformat step)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+mine_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$mine_node")"
+read -r tap_x1 tap_y1 tap_x2 tap_y2 <<<"$mine_bounds"
+"$adb_bin" -s "$serial" shell input tap $(( (tap_x1 + tap_x2) / 2 )) $(( (tap_y1 + tap_y2) / 2 ))
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+tap_testid_or_fail mine-settings-link || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" settings-screen; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+tap_testid timeformat-24
+sleep 1
+tap_testid settings-back
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+home_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*首页' | head -1 || true)"
+if [ -z "$home_node" ]; then
+  echo "FAIL: 首页 tab node not found after the 24h switch" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+home_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$home_node")"
+read -r tap_x1 tap_y1 tap_x2 tap_y2 <<<"$home_bounds"
+"$adb_bin" -s "$serial" shell input tap $(( (tap_x1 + tap_x2) / 2 )) $(( (tap_y1 + tap_y2) / 2 ))
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+tf_link_coords="$(scroll_until_visible home-timeline-link)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r tf_link_x tf_link_y <<<"$tf_link_coords"
+"$adb_bin" -s "$serial" shell input tap "$tf_link_x" "$tf_link_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" timeline-screen; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+tf_head_coords="$(center_of "$ui_xml" "day-head-$today_ymd")" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r tf_head_x tf_head_y <<<"$tf_head_coords"
+"$adb_bin" -s "$serial" shell input tap "$tf_head_x" "$tf_head_y"
+sleep 1
+if ! fresh_dump; then
+  exit 1
+fi
+tf_rec_line="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'resource-id="rec-[a-z0-9-]+"' | head -1 || true)"
+tf_rec_text="$(sed -E -n 's/.* text="([^"]*)".*/\1/p' <<<"$tf_rec_line")"
+tf_rec_token="${tf_rec_text%% *}"
+if [ -z "$tf_rec_text" ] || ! [[ "$tf_rec_token" =~ ^[0-9]{2}:[0-9]{2}$ ]]; then
+  echo "FAIL: timeformat-24 active but the timeline record text '$tf_rec_text' does not start with an HH:mm token ('$tf_rec_token')" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      timeformat-24: timeline record text '$tf_rec_text' starts with HH:mm token: OK"
+
+# --- restore the defaults (physical-device hygiene: never leave the user's
+# theme/timeformat switched; on the emulator pm clear wipes them anyway) ---
+tap_testid timeline-back
+sleep 3
+if ! fresh_dump; then
+  exit 1
+fi
+mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*我的' | head -1 || true)"
+if [ -n "$mine_node" ]; then
+  mine_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$mine_node")"
+  read -r tap_x1 tap_y1 tap_x2 tap_y2 <<<"$mine_bounds"
+  "$adb_bin" -s "$serial" shell input tap $(( (tap_x1 + tap_x2) / 2 )) $(( (tap_y1 + tap_y2) / 2 ))
+  sleep 2
+  if ! fresh_dump; then
+    exit 1
+  fi
+fi
+if has_testid mine-settings-link; then
+  tap_testid_or_fail mine-settings-link || exit 1
+  sleep 2
+  if ! fresh_dump; then
+    exit 1
+  fi
+  tap_testid theme-system
+  tap_testid timeformat-system
+  sleep 1
+  tap_testid settings-back
+  sleep 2
+  if ! fresh_dump; then
+    exit 1
+  fi
+  echo "      settings restored (themeMode=system, timeFormat=system): OK"
+fi
+
 # --- [12/13] crash / ANR check in logcat (snapshot before exit) ---
 # Pattern is intentionally narrower than 'FATAL|AndroidRuntime|ANR|Force finishing':
 #  - our own adb shell tools (uiautomator/am/dumpsys) emit benign D/I 'AndroidRuntime'
@@ -1979,4 +2341,4 @@ if [ -n "$fail_reason" ]; then
   exit 1
 fi
 
-echo "PASS: install/launch/onboarding-or-state-aware/hero+age/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot"
+echo "PASS: install/launch/onboarding-or-state-aware/hero+age/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / $shot"

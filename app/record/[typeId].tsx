@@ -22,7 +22,6 @@ import {
   Text,
   TextInput,
   View,
-  useColorScheme,
 } from 'react-native';
 
 import { DetailField } from '../../src/components/RecordFormFields.tsx';
@@ -30,10 +29,11 @@ import { detailLabel, parseInputSchema } from '../../src/components/recordSchema
 import { getDb } from '../../src/db/expoAdapter.ts';
 import { getActivityType, getRecordById, updateRecord } from '../../src/db/queries.ts';
 import type { ActivityTypeRow, RecordRow } from '../../src/db/types.ts';
-import { fmtNum } from '../../src/logic/format.ts';
+import { fmtNum, formatClock } from '../../src/logic/format.ts';
+import { resolveClockFormat, useAppStore } from '../../src/store/useAppStore.ts';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useAppStore } from '../../src/store/useAppStore.ts';
-import { fontSize, fontWeight, getTokens, radius, spacing } from '../../src/theme/tokens.ts';
+import { fontSize, fontWeight, radius, spacing } from '../../src/theme/tokens.ts';
+import { useTokens } from '../../src/theme/useTokens.ts';
 
 /** 非负数字解析：合法返回数值；空 / 非数字 / 负数一律 null */
 function parseNonNegativeNumber(text: string): number | null {
@@ -57,12 +57,15 @@ function pad2(n: number): string {
 }
 
 export default function RecordModal() {
-  const tokens = getTokens(useColorScheme());
+  const { tokens } = useTokens();
   // 顶部安全区（edge-to-edge 下模态页铺满整屏）：头部行必须落在状态栏之下，
   // 否则 record-cancel 的点击被系统状态栏吞掉（M2c 实测 center y=88 点不到）
   const insets = useSafeAreaInsets();
   const addRecord = useAppStore((s) => s.addRecord);
   const deleteRecord = useAppStore((s) => s.deleteRecord);
+  // 时间显示（M5a）：按用户设置的时间格式渲染（'system' 时跟随系统 12/24 小时制）。
+  // hook 必须在任何 early return 之前调用。
+  const clockFormat = resolveClockFormat(useAppStore((s) => s.settings.timeFormat));
 
   const params = useLocalSearchParams<{ typeId?: string | string[]; recordId?: string | string[] }>();
   const typeId = Array.isArray(params.typeId) ? params.typeId[0] : params.typeId;
@@ -155,7 +158,7 @@ export default function RecordModal() {
 
   const metricKind = type.metric_kind;
   const startDate = new Date(Date.now() - startOffsetMin * 60_000);
-  const startHHMM = `${pad2(startDate.getHours())}:${pad2(startDate.getMinutes())}`;
+  const startClockText = formatClock(startDate.getTime(), clockFormat);
   const amountUnit = metricKind === 'volume' ? (type.unit ?? 'ml') : type.unit;
 
   const onDelete = () => {
@@ -267,7 +270,7 @@ export default function RecordModal() {
               <Text style={[styles.label, { color: tokens.textSecondary }]}>开始时间</Text>
               <View style={styles.timeRow}>
                 <Text testID="field-start" style={[styles.timeText, { color: tokens.textPrimary }]}>
-                  {startHHMM}
+                  {startClockText}
                 </Text>
                 {[5, 10, 15].map((m) => (
                   <Pressable

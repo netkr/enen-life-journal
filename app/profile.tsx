@@ -10,10 +10,11 @@
 
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { diffCalendar } from '../src/logic/age.ts';
-import { fontSize, fontWeight, getTokens, radius, spacing } from '../src/theme/tokens.ts';
+import { fontSize, fontWeight, radius, spacing } from '../src/theme/tokens.ts';
+import { useTokens } from '../src/theme/useTokens.ts';
 import { useAppStore } from '../src/store/useAppStore.ts';
 
 type Gender = 'boy' | 'girl' | null;
@@ -39,7 +40,7 @@ function validateBirthday(value: string): string | null {
 }
 
 export default function ProfileScreen() {
-  const tokens = getTokens(useColorScheme());
+  const { tokens } = useTokens();
   const baby = useAppStore((s) => s.baby);
   const saveBaby = useAppStore((s) => s.saveBaby);
 

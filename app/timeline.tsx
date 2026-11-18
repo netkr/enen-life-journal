@@ -12,15 +12,16 @@
 
 import { useFocusEffect, router } from 'expo-router';
 import { useCallback } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { TimelineDayCard } from '../src/components/TimelineDayCard.tsx';
 import type { RecordRow } from '../src/db/types.ts';
 import { useAppStore } from '../src/store/useAppStore.ts';
-import { fontSize, fontWeight, getTokens, radius, spacing } from '../src/theme/tokens.ts';
+import { fontSize, fontWeight, radius, spacing } from '../src/theme/tokens.ts';
+import { useTokens } from '../src/theme/useTokens.ts';
 
 export default function TimelineScreen() {
-  const tokens = getTokens(useColorScheme());
+  const { tokens } = useTokens();
   const baby = useAppStore((s) => s.baby);
   const timelineDays = useAppStore((s) => s.timelineDays);
   const timelineTypes = useAppStore((s) => s.timelineTypes);

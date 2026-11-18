@@ -7,12 +7,11 @@
 
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router';
-import { useColorScheme } from 'react-native';
 
-import { getTokens } from '../../src/theme/tokens.ts';
+import { useTokens } from '../../src/theme/useTokens.ts';
 
 export default function TabsLayout() {
-  const tokens = getTokens(useColorScheme());
+  const { tokens } = useTokens();
 
   return (
     <Tabs

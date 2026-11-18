@@ -23,7 +23,7 @@
  */
 
 import { useMemo } from 'react';
-import { StyleSheet, useColorScheme, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Svg, { Circle, Line, Polygon, Polyline, Text as SvgText } from 'react-native-svg';
 
 import { PERCENTILE_LINES, type Indicator } from '../logic/who.ts';
@@ -34,7 +34,8 @@ import {
   xTicksFor,
   yTicksFor,
 } from './growthModel.ts';
-import { getTokens, spacing } from '../theme/tokens.ts';
+import { spacing } from '../theme/tokens.ts';
+import { useTokens } from '../theme/useTokens.ts';
 
 /** 参考线固定配色（P3/P15/P50/P85/P97）：紫 / 青 / 玫瑰(主色) / 琥珀 / 蓝 */
 const LINE_COLORS: ReadonlyArray<string> = [
@@ -70,7 +71,7 @@ export function GrowthChart({
   selectedId: string | null;
   onSelectPoint: (recordId: string | null) => void;
 }) {
-  const tokens = getTokens(useColorScheme());
+  const { tokens } = useTokens();
   const window = useWindowDimensions();
 
   const svgWidth = Math.max(240, window.width - spacing.lg * 2);

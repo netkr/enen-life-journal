@@ -6,14 +6,15 @@
 
 import { router } from 'expo-router';
 import { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getDbStatus, type DbStatus } from '../../src/db/expoAdapter.ts';
-import { fontSize, fontWeight, getTokens, spacing } from '../../src/theme/tokens.ts';
+import { fontSize, fontWeight, spacing } from '../../src/theme/tokens.ts';
+import { useTokens } from '../../src/theme/useTokens.ts';
 
 export default function MineScreen() {
-  const tokens = getTokens(useColorScheme());
+  const { tokens } = useTokens();
   // 顶部安全区：标题原先是固定 marginTop: spacing.xl，实测 top=94px 落进
   // 136px 的状态栏条内（被状态栏图标压住）→ 叠加 insets.top
   const insets = useSafeAreaInsets();
@@ -64,6 +65,14 @@ export default function MineScreen() {
         style={[styles.linkRow, { backgroundColor: tokens.surface, borderColor: tokens.border }]}
         onPress={() => router.push('/data')}>
         <Text style={[styles.linkText, { color: tokens.primary }]}>数据（导出 / 导入）</Text>
+      </Pressable>
+
+      {/* 设置入口（M5a）：深色模式 / 时间格式 */}
+      <Pressable
+        testID="mine-settings-link"
+        style={[styles.linkRow, { backgroundColor: tokens.surface, borderColor: tokens.border }]}
+        onPress={() => router.push('/settings')}>
+        <Text style={[styles.linkText, { color: tokens.primary }]}>设置（外观 / 时间格式）</Text>
       </Pressable>
     </View>
   );

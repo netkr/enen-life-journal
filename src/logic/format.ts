@@ -1,5 +1,6 @@
 /**
- * 首页活动卡片的文案纯函数（M2b-2），及进行中计时条的 formatElapsed。
+ * 首页活动卡片的文案纯函数（M2b-2），及进行中计时条的 formatElapsed、
+ * 钟点显示的 formatClock（M5a）。
  *
  * 从 src/components/ActivityCard.tsx、OngoingBar.tsx 抽出：这些函数不依赖任何
  * RN/Expo 模块，放到 src/logic/ 既能用 node:test 直接单测，也受
@@ -75,6 +76,27 @@ function firstDetailValue(detailJson: string | null): string {
   } catch {
     return '';
   }
+}
+
+/**
+ * formatClock（M5a）：把毫秒时间戳格式化为钟点显示，按用户设置选 12 / 24 小时制。
+ *
+ * - '24' → HH:mm（24 小时制，时/分都补零）；
+ * - '12' → 中文习惯「上午/下午 + 不补零的 12 小时数」：00:xx → 上午 12:xx，
+ *   12:xx → 下午 12:xx（hour12 = h24 % 12，为 0 时取 12；h24 < 12 为上午）；
+ * - 时区：offsetMinutes 是相对 UTC 的偏移分钟数（+08:00 → 480，与
+ *   duration.ts 的 splitByLocalDay 同一约定）；缺省时由 Date 的本地时区得出。
+ *   显式传入使单测不受运行环境时区影响。
+ */
+export function formatClock(ms: number, format: '12' | '24', offsetMinutes?: number): string {
+  const offset = offsetMinutes ?? -new Date(ms).getTimezoneOffset();
+  const minutesOfDay = ((Math.floor(ms / 60_000) + offset) % 1440 + 1440) % 1440;
+  const h24 = Math.floor(minutesOfDay / 60);
+  const m = minutesOfDay % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (format === '24') return `${pad(h24)}:${pad(m)}`;
+  const hour12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h24 < 12 ? '上午' : '下午'} ${hour12}:${pad(m)}`;
 }
 
 /** 副行两个口径的文案（今天 = 本地自然日；最近24小时 = 滑动窗口） */

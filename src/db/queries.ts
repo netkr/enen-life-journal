@@ -351,3 +351,29 @@ export function listGrowthMeasurements(db: Db): RecordRow[] {
     ['weight', 'height', 'head_circumference'],
   );
 }
+
+/* ----------------------------- 设置（M5a） ----------------------------- */
+
+/** 读单个设置键；键不存在时返回 null（调用方按默认值处理） */
+export function getSetting(db: Db, key: string): string | null {
+  return (
+    db.get<{ value: string | null }>('SELECT value FROM settings WHERE key = ?', [key])?.value ??
+    null
+  );
+}
+
+/** 读全部设置键值（store 启动时一次性加载）；键名来自库内实况 */
+export function getAllSettings(db: Db): Record<string, string> {
+  const rows = db.all<{ key: string; value: string }>('SELECT key, value FROM settings');
+  const out: Record<string, string> = {};
+  for (const row of rows) out[row.key] = row.value;
+  return out;
+}
+
+/** upsert 单个设置键（INSERT ... ON CONFLICT DO UPDATE，参数化） */
+export function setSetting(db: Db, key: string, value: string): void {
+  db.run(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    [key, value],
+  );
+}

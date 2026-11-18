@@ -12,18 +12,18 @@
 
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { Alert, Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { iconNameFor } from './iconMap.ts';
 import { useAppStore } from '../store/useAppStore.ts';
 import {
   fontSize,
   fontWeight,
-  getTokens,
   groupColor,
   radius,
   spacing,
 } from '../theme/tokens.ts';
+import { useTokens } from '../theme/useTokens.ts';
 import type { ActivityTypeRow } from '../db/types.ts';
 import type { TypeSummary } from '../db/queries.ts';
 import {
@@ -40,7 +40,7 @@ export function ActivityCard({
   type: ActivityTypeRow;
   summary: TypeSummary | null;
 }) {
-  const tokens = getTokens(useColorScheme());
+  const { tokens } = useTokens();
   const group = groupColor(tokens, type.group_key);
   const startTiming = useAppStore((s) => s.startTiming);
   const stopOngoing = useAppStore((s) => s.stopOngoing);

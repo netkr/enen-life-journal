@@ -12,12 +12,14 @@ import {
   getBabyProfile,
   getOngoingRecord,
   getTypeSummaries,
+  getAllSettings,
   insertRecord,
   listActivityTypes,
   listGrowthMeasurements,
   listRecordsBetween,
   restoreRecord,
   saveBabyProfile,
+  setSetting,
   softDeleteRecord,
   updateRecord,
   type BabyProfile,
@@ -25,6 +27,40 @@ import {
   type TypeSummary,
 } from '../db/queries.ts';
 import type { ActivityTypeRow, RecordRow } from '../db/types.ts';
+
+/** 设置项（M5a）：持久化在 settings 表，store 启动时加载到内存 */
+export interface AppSettings {
+  /** 深色模式：跟随系统 / 强制浅色 / 强制深色 */
+  themeMode: 'system' | 'light' | 'dark';
+  /** 时间格式：跟随系统 / 12 小时制 / 24 小时制 */
+  timeFormat: 'system' | '12' | '24';
+}
+
+const DEFAULT_SETTINGS: AppSettings = { themeMode: 'system', timeFormat: 'system' };
+
+/** 合法值白名单；库里的脏值（旧版本 / 手改库）按默认处理，不抛错 */
+function parseSettings(raw: Record<string, string>): AppSettings {
+  const themeMode =
+    raw.themeMode === 'light' || raw.themeMode === 'dark' ? raw.themeMode : 'system';
+  const timeFormat = raw.timeFormat === '12' || raw.timeFormat === '24' ? raw.timeFormat : 'system';
+  return { themeMode, timeFormat };
+}
+
+/**
+ * 把 timeFormat='system' 解析成实际生效的 '12' | '24'：
+ * 用系统的 Intl hourCycle 判断（h11/h12 为 12 小时制），取不到时默认 24。
+ */
+export function resolveClockFormat(format: AppSettings['timeFormat']): '12' | '24' {
+  if (format === '12') return '12';
+  if (format === '24') return '24';
+  try {
+    const hourCycle = new Intl.DateTimeFormat().resolvedOptions().hourCycle;
+    if (hourCycle === 'h11' || hourCycle === 'h12') return '12';
+  } catch {
+    // 取不到系统设置：按 24 小时制处理（与 formatClock 的默认口径一致）
+  }
+  return '24';
+}
 
 /** 时间轴单日分组（M2c） */
 export interface TimelineDay {
@@ -73,6 +109,12 @@ export interface AppState {
   growthRecords: RecordRow[];
   /** 进入生长曲线页时调用：重读宝宝档案 + 三类测量点（不做缓存；在档案页设置性别返回后即为最新） */
   loadGrowth: () => void;
+  /** 用户设置（M5a）：init 从 settings 表加载；写入后立即生效并持久化 */
+  settings: AppSettings;
+  /** 设置深色模式：写库 + 立即更新内存（界面即时切换） */
+  setThemeMode: (mode: AppSettings['themeMode']) => void;
+  /** 设置时间格式：写库 + 立即更新内存 */
+  setTimeFormat: (format: AppSettings['timeFormat']) => void;
 }
 
 function errorMessage(e: unknown): string {
@@ -128,10 +170,12 @@ export const useAppStore = create<AppState>()((set) => ({
   undoId: null,
   growthRecords: [],
   error: null,
+  settings: DEFAULT_SETTINGS,
 
   init: () => {
     try {
-      set({ ...loadFromDb(), ready: true, error: null });
+      const settings = parseSettings(getAllSettings(getDb()));
+      set({ ...loadFromDb(), settings, ready: true, error: null });
     } catch (e) {
       // 读取失败：ready 置 true 让界面不再停在加载态，错误交由 UI 呈现
       set({ ready: true, error: errorMessage(e) });
@@ -244,5 +288,26 @@ export const useAppStore = create<AppState>()((set) => ({
     } catch (e) {
       set({ error: errorMessage(e) });
     }
+  },
+
+  setThemeMode: (mode) => {
+    try {
+      setSetting(getDb(), 'themeMode', mode);
+    } catch (e) {
+      set({ error: errorMessage(e) });
+      return;
+    }
+    // 先持久化再更新内存：即使写库失败也不让 UI 与库不一致
+    set((s) => ({ settings: { ...s.settings, themeMode: mode } }));
+  },
+
+  setTimeFormat: (format) => {
+    try {
+      setSetting(getDb(), 'timeFormat', format);
+    } catch (e) {
+      set({ error: errorMessage(e) });
+      return;
+    }
+    set((s) => ({ settings: { ...s.settings, timeFormat: format } }));
   },
 }));

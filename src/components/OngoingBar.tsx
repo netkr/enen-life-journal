@@ -5,7 +5,7 @@
 
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { iconNameFor } from './iconMap.ts';
 import { formatElapsed } from '../logic/format.ts';
@@ -13,14 +13,14 @@ import { useAppStore } from '../store/useAppStore.ts';
 import {
   fontSize,
   fontWeight,
-  getTokens,
   groupColor,
   radius,
   spacing,
 } from '../theme/tokens.ts';
+import { useTokens } from '../theme/useTokens.ts';
 
 export function OngoingBar() {
-  const tokens = getTokens(useColorScheme());
+  const { tokens } = useTokens();
   const ongoing = useAppStore((s) => s.ongoing);
   const homeTypes = useAppStore((s) => s.homeTypes);
   const stopOngoing = useAppStore((s) => s.stopOngoing);

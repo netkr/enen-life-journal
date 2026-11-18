@@ -14,13 +14,14 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useMemo } from 'react';
 import { LinearGradient } from 'expo-linear-gradient';
-import { ScrollView, StyleSheet, Text, Pressable, View, useColorScheme } from 'react-native';
+import { ScrollView, StyleSheet, Text, Pressable, View } from 'react-native';
 
 import { ActivityCard } from '../../src/components/ActivityCard.tsx';
 import { OngoingBar } from '../../src/components/OngoingBar.tsx';
 import { ageTextFor } from '../../src/logic/age.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
-import { fontSize, fontWeight, getTokens, radius, spacing } from '../../src/theme/tokens.ts';
+import { fontSize, fontWeight, radius, spacing } from '../../src/theme/tokens.ts';
+import { useTokens } from '../../src/theme/useTokens.ts';
 
 /** 本地时区的今天，格式 YYYY-MM-DD（ageTextFor 的比较日） */
 function todayLocal(): string {
@@ -30,7 +31,7 @@ function todayLocal(): string {
 }
 
 export default function HomeScreen() {
-  const tokens = getTokens(useColorScheme());
+  const { tokens } = useTokens();
   const baby = useAppStore((s) => s.baby);
   const storeError = useAppStore((s) => s.error);
   const homeTypes = useAppStore((s) => s.homeTypes);
