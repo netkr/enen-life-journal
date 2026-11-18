@@ -12,10 +12,15 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from migrate_babylife_xlsx import (
+    APP_ENUM_OPTIONS,
+    APP_EXPECTED_DETAIL_KEYS,
+    APP_EXPECTED_UNIT,
+    APP_SIDE_VALUES,
     DURATION_TYPE_IDS,
     Migrator,
     _named_handler,
     assert_output_invariants,
+    assert_output_schema,
     build_backup,
     build_report,
     classify_note,
@@ -246,7 +251,9 @@ class TestBreastfeedHandler(unittest.TestCase):
         self.assertEqual(rec['typeId'], 'breastfeed')
         self.assertEqual(rec['side'], 'left')
         self.assertEqual(rec['endedAt'], epoch_ms(2025, 6, 16, 2, 49))
-        self.assertEqual(json.loads(rec['detail']), {'statedMinutes': 4})  # 左侧时长为空则不写
+        # 源「量」只用于缺结束时间时的反推；statedMinutes 是 breastfeed
+        # inputSchema（src/db/seed.ts）外的键，不得写入 detail
+        self.assertIsNone(rec['detail'])
 
     def test_bottle_becomes_volume(self):
         rec = self.mig._h_breast('母乳（恩恩）', 3,
@@ -343,7 +350,7 @@ class TestMissingSourceWarnings(unittest.TestCase):
                          ['missing_source_name'])
 
     def test_medication_empty_name_warns_missing_source_name(self):
-        rec = _named_handler('medication')(
+        rec = _named_handler('medication', 'drugName')(
             self.mig, '用药（恩恩）', 2,
             {'时间': '2025-06-16 09:00:00', '名称': ''},
             epoch_ms(2025, 6, 16, 9, 0))
@@ -570,6 +577,344 @@ class TestOutputInvariantAssertions(unittest.TestCase):
                'startedAt': 1000, 'endedAt': 61000}
         with self.assertRaises(ValueError):
             assert_output_invariants([rec])
+
+
+class TestAppExpectedTableSync(unittest.TestCase):
+    """APP_EXPECTED_* 常量表必须与 App 侧权威定义逐字段一致。
+
+    局限（如实声明）：Python 单测读不了 TS——本类中的 SEED_TS_* /
+    RECORD_SCHEMA_* 是 src/db/seed.ts 与 src/components/recordSchema.ts 的
+    **显式人肉拷贝**，只能守住「迁移脚本的常量表不被无意改坏」；它防不住
+    「改了 TS 却两边都没同步」。因此改动 seed.ts / recordSchema.ts 时必须
+    同步两处：migrate_babylife_xlsx.py 的常量表 + 本类的显式拷贝
+    （两处的头部注释都写明了这一同步义务）。
+    """
+
+    # ↓↓ 显式拷贝：src/db/seed.ts BUILTIN_ACTIVITY_TYPES 的 inputSchema 列
+    #    （JSON 数组字符串；null → 空集合）。改动 seed.ts 时必须同步此处。
+    SEED_TS_INPUT_SCHEMA = {
+        'sleep': (),
+        'breastfeed': ('leftMinutes', 'rightMinutes', 'startSide'),
+        'formula': (),
+        'breastmilk_bottle': (),
+        'solid': ('foodName', 'amountRatio'),
+        'water': (),
+        'pee': ('amountRatio',),
+        'diaper': ('diaperKind',),
+        'stool': ('amountRatio', 'consistency', 'color'),
+        'vitamin_ad': ('dosage',),
+        'iron': ('dosage',),
+        'bath': (),
+        'pump': ('durationMinutes',),
+        'puree': ('dosage',),
+        'calcium': ('dosage',),
+        'dha': ('dosage',),
+        'temperature': ('method',),
+        'medication': ('drugName', 'dosage', 'route'),
+        'vaccine': ('vaccineName', 'doseNumber', 'site'),
+        'symptom': ('symptom', 'severity'),
+        'height': (),
+        'weight': (),
+        'head_circumference': (),
+    }
+
+    # ↓↓ 显式拷贝：src/db/seed.ts BUILTIN_ACTIVITY_TYPES 的 unit 列。
+    #    改动 seed.ts 时必须同步此处。
+    SEED_TS_UNIT = {
+        'sleep': None,
+        'breastfeed': None,
+        'formula': 'ml',
+        'breastmilk_bottle': 'ml',
+        'solid': None,
+        'water': 'ml',
+        'pee': None,
+        'diaper': None,
+        'stool': None,
+        'vitamin_ad': None,
+        'iron': None,
+        'bath': None,
+        'pump': 'ml',
+        'puree': None,
+        'calcium': None,
+        'dha': None,
+        'temperature': '℃',
+        'medication': None,
+        'vaccine': None,
+        'symptom': None,
+        'height': 'cm',
+        'weight': 'kg',
+        'head_circumference': 'cm',
+    }
+
+    # ↓↓ 显式拷贝：src/components/recordSchema.ts 的 DETAIL_PILL_OPTIONS。
+    #    改动 recordSchema.ts 时必须同步此处。
+    RECORD_SCHEMA_PILL_OPTIONS = {
+        'amountRatio': ('少', '中', '多'),
+        'consistency': ('膏', '干', '稀'),
+        'color': ('黄', '绿', '棕', '黑', '白'),
+        'method': ('腋', '额', '耳', '肛'),
+        'severity': ('轻', '中', '重'),
+    }
+
+    def test_detail_keys_match_seed_ts_input_schema(self):
+        self.assertEqual(
+            APP_EXPECTED_DETAIL_KEYS,
+            {tid: frozenset(keys) for tid, keys in self.SEED_TS_INPUT_SCHEMA.items()})
+
+    def test_unit_match_seed_ts_unit_column(self):
+        self.assertEqual(APP_EXPECTED_UNIT, self.SEED_TS_UNIT)
+
+    def test_enum_options_match_record_schema_ts(self):
+        self.assertEqual(
+            APP_ENUM_OPTIONS,
+            {key: tuple(opts) for key, opts in self.RECORD_SCHEMA_PILL_OPTIONS.items()})
+
+    def test_table_covers_exactly_23_builtin_types(self):
+        # seed.ts 恰好 23 项内置类型；三张表的键集合必须完全一致且无多余
+        self.assertEqual(len(self.SEED_TS_INPUT_SCHEMA), 23)
+        self.assertEqual(set(APP_EXPECTED_DETAIL_KEYS), set(self.SEED_TS_INPUT_SCHEMA))
+        self.assertEqual(set(APP_EXPECTED_UNIT), set(self.SEED_TS_UNIT))
+        # duration 类型全集与 seed.ts metricKind 一致（既有约定的再确认）
+        self.assertEqual(DURATION_TYPE_IDS, frozenset({'sleep', 'breastfeed'}))
+
+    def test_side_values(self):
+        self.assertEqual(APP_SIDE_VALUES, frozenset({'left', 'right', 'both'}))
+
+
+class TestDetailKeyAndEnumAlignment(unittest.TestCase):
+    """detail 键名/枚举取值对齐 App 期望（src/db/seed.ts + recordSchema.ts）。"""
+
+    def setUp(self):
+        self.mig = Migrator(TZ8)
+
+    def test_solid_uses_food_name(self):
+        rec = self.mig._h_solid('辅食（恩恩）', 2,
+                                {'时间': '2025-06-16 12:00:00', '名称': '鸡蛋羹'},
+                                epoch_ms(2025, 6, 16, 12, 0))
+        self.assertEqual(json.loads(rec['detail']), {'foodName': '鸡蛋羹'})
+
+    def test_medication_uses_drug_name(self):
+        rec = _named_handler('medication', 'drugName')(
+            self.mig, '用药（恩恩）', 2,
+            {'时间': '2025-06-16 09:00:00', '名称': '布洛芬'},
+            epoch_ms(2025, 6, 16, 9, 0))
+        self.assertEqual(json.loads(rec['detail']), {'drugName': '布洛芬'})
+
+    def test_vaccine_uses_vaccine_name(self):
+        rec = _named_handler('vaccine', 'vaccineName')(
+            self.mig, '疫苗（恩恩）', 2,
+            {'时间': '2025-06-16 09:00:00', '名称': '乙肝疫苗'},
+            epoch_ms(2025, 6, 16, 9, 0))
+        self.assertEqual(json.loads(rec['detail']), {'vaccineName': '乙肝疫苗'})
+
+    def test_stool_amount_ratio_mapped_to_pill_options(self):
+        for source, mapped in (('量少', '少'), ('量中等', '中'), ('量多', '多')):
+            mig = Migrator(TZ8)
+            rec = mig._h_stool('大便（恩恩）', 2,
+                               {'时间': '2025-06-16 09:30:00', '描述': source},
+                               epoch_ms(2025, 6, 16, 9, 30))
+            self.assertEqual(json.loads(rec['detail'])['amountRatio'], mapped)
+            self.assertTrue(any(w['category'] == 'amount_ratio_mapped'
+                                for w in mig.warnings))
+
+    def test_stool_pill_value_passes_through_without_warning(self):
+        rec = self.mig._h_stool('大便（恩恩）', 2,
+                                {'时间': '2025-06-16 09:30:00', '描述': '少'},
+                                epoch_ms(2025, 6, 16, 9, 30))
+        self.assertEqual(json.loads(rec['detail'])['amountRatio'], '少')
+        self.assertFalse(any(w['category'] == 'amount_ratio_mapped'
+                             for w in self.mig.warnings))
+
+    def test_diaper_consistency_note_goes_to_diaper_kind(self):
+        rec = self.mig._h_diaper('换尿布（恩恩）', 2,
+                                 {'时间': '2025-06-16 09:30:00', '备注': '膏'},
+                                 epoch_ms(2025, 6, 16, 9, 30))
+        self.assertEqual(json.loads(rec['detail']), {'diaperKind': '膏'})
+        self.assertTrue(any(w['category'] == 'note_as_diaper_kind'
+                            for w in self.mig.warnings))
+
+    def test_custom_value_maps_to_dosage_for_supplements(self):
+        rec = self.mig._h_custom('自定义项目（恩恩）', 2,
+                                 {'开始时间': '2025-06-16 08:00:00',
+                                  '活动名称': 'AD', '名称或数值': '1粒'},
+                                 epoch_ms(2025, 6, 16, 8, 0))
+        self.assertEqual(rec['typeId'], 'vitamin_ad')
+        self.assertEqual(json.loads(rec['detail']), {'dosage': '1粒'})
+
+    def test_custom_value_dropped_for_type_without_target_key(self):
+        rec = self.mig._h_custom('自定义项目（恩恩）', 2,
+                                 {'开始时间': '2025-06-16 08:00:00',
+                                  '活动名称': '洗澡', '名称或数值': '清水'},
+                                 epoch_ms(2025, 6, 16, 8, 0))
+        self.assertEqual(rec['typeId'], 'bath')
+        self.assertIsNone(rec['detail'])
+        self.assertTrue(any(w['category'] == 'custom_value_dropped'
+                            for w in self.mig.warnings))
+
+
+class TestUnitAndSideAlignment(unittest.TestCase):
+    """unit / side 对齐 App 期望。"""
+
+    def setUp(self):
+        self.mig = Migrator(TZ8)
+
+    def test_bare_number_volume_gets_canonical_unit(self):
+        # App 录入行为（app/record/[typeId].tsx）：amount 非空就写 type.unit
+        rec = self.mig._h_water('喝水（恩恩）', 2,
+                                {'时间': '2025-06-16 10:00:00', '量': '30'},
+                                epoch_ms(2025, 6, 16, 10, 0))
+        self.assertEqual(rec['amount'], 30.0)
+        self.assertEqual(rec['unit'], 'ml')
+        self.assertTrue(any(w['category'] == 'unit_defaulted'
+                            for w in self.mig.warnings))
+
+    def test_empty_volume_keeps_unit_null_like_the_app(self):
+        # amount 为空 → unit=null（App 只在 amount 非空时写 type.unit）
+        rec = self.mig._h_water('喝水（恩恩）', 2,
+                                {'时间': '2025-06-16 10:00:00', '量': ''},
+                                epoch_ms(2025, 6, 16, 10, 0))
+        self.assertIsNone(rec['amount'])
+        self.assertIsNone(rec['unit'])
+        self.assertFalse(any(w['category'] == 'unit_defaulted'
+                             for w in self.mig.warnings))
+
+    def test_side_values_are_english_keys(self):
+        rec = self.mig._h_breast('母乳（恩恩）', 2,
+                                 {'开始时间': '2025-06-16 02:45:00',
+                                  '量': '4分钟', '选项': '两侧'},
+                                 epoch_ms(2025, 6, 16, 2, 45))
+        self.assertEqual(rec['side'], 'both')
+
+
+class TestEndedAtOverwriteWarningList(unittest.TestCase):
+    """非时长记录源带「结束时间」→ 覆写为 startedAt，且报告 §8.1 逐条告警。"""
+
+    def setUp(self):
+        self.mig = Migrator(TZ8)
+
+    def test_bottle_overwrite_is_recorded_with_source_end(self):
+        self.mig._row_ctx = ('母乳（恩恩）', 53)
+        start = epoch_ms(2026, 3, 23, 0, 20)
+        rec = self.mig._h_breast('母乳（恩恩）', 53,
+                                 {'开始时间': '2026-03-23 00:20:00',
+                                  '结束时间': '2026-03-23 00:24:00',
+                                  '量': '', '选项': '瓶喂'}, start)
+        self.assertEqual(rec['typeId'], 'breastmilk_bottle')
+        self.assertEqual(rec['endedAt'], start)
+        (ov,) = self.mig.overwrites
+        self.assertEqual(ov['typeId'], 'breastmilk_bottle')
+        self.assertEqual(ov['startedAt'], start)
+        self.assertEqual(ov['sourceEndedAt'], epoch_ms(2026, 3, 23, 0, 24))
+        self.assertEqual(ov['sheet'], '母乳（恩恩）')
+        self.assertEqual(ov['row'], 53)
+
+    def test_same_time_end_is_not_an_overwrite(self):
+        self.mig._row_ctx = ('自定义项目（恩恩）', 17)
+        start = epoch_ms(2026, 3, 5, 19, 10)
+        self.mig._h_custom('自定义项目（恩恩）', 17,
+                           {'开始时间': '2026-03-05 19:10:00',
+                            '结束时间': '2026-03-05 19:10:00',
+                            '活动名称': '果泥'}, start)
+        self.assertEqual(self.mig.overwrites, [])
+
+    def test_report_section_lists_overwritten_records(self):
+        self.mig._row_ctx = ('母乳（恩恩）', 53)
+        rec = self.mig._h_breast('母乳（恩恩）', 53,
+                                 {'开始时间': '2026-03-23 00:20:00',
+                                  '结束时间': '2026-03-23 00:24:00',
+                                  '量': '', '选项': '瓶喂'},
+                                 epoch_ms(2026, 3, 23, 0, 20))
+        self.mig.records.append(rec)
+        rec['_seq'] = 1
+        backup = build_backup('2026-11-18T00:00:00+00:00', '1.0.0',
+                              epoch_ms(2026, 11, 18, 8, 0), self.mig, '恩恩')
+        report = build_report('x.xlsx', 'hash', '+08:00', 'now', self.mig, backup)
+        self.assertIn('## 8. 契约对齐告警', report)
+        self.assertIn('### 8.1 源「结束时间」被覆写为 startedAt 的非时长记录（共 1 条）',
+                      report)
+        self.assertIn('mig-000001 (breastmilk_bottle) 母乳（恩恩） 第53行', report)
+        self.assertIn('源结束时间=2026-03-23 00:24:00', report)
+        self.assertIn('覆写为 endedAt=startedAt=2026-03-23 00:20:00', report)
+
+    def test_report_section_lists_stated_minutes_drops(self):
+        rec = self.mig._h_sleep('睡眠（恩恩）', 2,
+                                {'开始时间': '2025-06-15 21:30:00',
+                                 '结束时间': '2025-06-16 07:00:00',
+                                 '时长': '10小时30分钟'},
+                                epoch_ms(2025, 6, 15, 21, 30))
+        self.mig.records.append(rec)
+        rec['_seq'] = 1
+        backup = build_backup('2026-11-18T00:00:00+00:00', '1.0.0',
+                              epoch_ms(2026, 11, 18, 8, 0), self.mig, '恩恩')
+        report = build_report('x.xlsx', 'hash', '+08:00', 'now', self.mig, backup)
+        self.assertIn('### 8.2 detail 键移除：statedMinutes', report)
+        self.assertIn('- sleep: 1 条记录的 detail.statedMinutes 已移除', report)
+
+
+class TestAssertOutputSchema(unittest.TestCase):
+    """assert_output_schema：键集合 ⊆ inputSchema、枚举值 ∈ 选项、unit/side 合法。"""
+
+    @staticmethod
+    def _rec(**overrides):
+        rec = {
+            'id': 'mig-000001', 'typeId': 'formula',
+            'startedAt': 1000, 'endedAt': 1000,
+            'amount': None, 'unit': None, 'count': None, 'side': None,
+            'detail': None, 'note': '',
+        }
+        rec.update(overrides)
+        return rec
+
+    def test_valid_mixed_records_pass(self):
+        records = [
+            self._rec(typeId='formula', amount=70.0, unit='ml'),
+            self._rec(id='mig-000002', typeId='solid',
+                      detail=json.dumps({'foodName': '鸡蛋羹'}, ensure_ascii=False)),
+            self._rec(id='mig-000003', typeId='stool', amount=None, unit=None,
+                      detail=json.dumps({'amountRatio': '少', 'consistency': '膏'},
+                                        ensure_ascii=False)),
+            self._rec(id='mig-000004', typeId='breastfeed', amount=None, unit=None,
+                      side='left', endedAt=61000,
+                      detail=json.dumps({'leftMinutes': 3}, ensure_ascii=False)),
+            self._rec(id='mig-000005', typeId='diaper', amount=None, unit=None,
+                      detail=json.dumps({'diaperKind': '干'}, ensure_ascii=False)),
+            self._rec(id='mig-000006', typeId='custom_zhaoxiang',
+                      amount=None, unit=None, detail=None),
+        ]
+        assert_output_schema(records)  # 不抛即通过
+
+    def test_extra_key_is_rejected(self):
+        rec = self._rec(typeId='sleep', amount=None, unit=None,
+                        detail=json.dumps({'statedMinutes': 630}))
+        with self.assertRaises(ValueError):
+            assert_output_schema([rec])
+
+    def test_out_of_set_enum_value_is_rejected(self):
+        rec = self._rec(typeId='stool', amount=None, unit=None,
+                        detail=json.dumps({'amountRatio': '量多'}, ensure_ascii=False))
+        with self.assertRaises(ValueError):
+            assert_output_schema([rec])
+
+    def test_wrong_unit_is_rejected(self):
+        rec = self._rec(typeId='water', amount=30.0, unit='mL')
+        with self.assertRaises(ValueError):
+            assert_output_schema([rec])
+
+    def test_amount_without_canonical_unit_is_rejected(self):
+        rec = self._rec(typeId='formula', amount=70.0, unit=None)
+        with self.assertRaises(ValueError):
+            assert_output_schema([rec])
+
+    def test_bad_side_is_rejected(self):
+        rec = self._rec(typeId='breastfeed', amount=None, unit=None,
+                        side='左侧', endedAt=61000)
+        with self.assertRaises(ValueError):
+            assert_output_schema([rec])
+
+    def test_malformed_detail_json_is_rejected(self):
+        rec = self._rec(detail='{"foodName": ')
+        with self.assertRaises(ValueError):
+            assert_output_schema([rec])
 
 
 if __name__ == '__main__':

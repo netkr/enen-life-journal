@@ -13,6 +13,19 @@
   与那里一致，否则 App 导入时会整包拒绝。**改动本脚本的输出形状时，必须同步
   核对 src/logic/backup.ts**，不要凭记忆或旧样例文件改。
 ──────────────────────────────────────────────────────────────────────────────
+⚠ records[].detail 的**键名与枚举取值**的权威定义在：
+  - 键集合：src/db/seed.ts 的 inputSchema（每个 typeId 允许的 detail 额外键）；
+  - 枚举取值：src/components/recordSchema.ts 的 DETAIL_PILL_OPTIONS
+    （src/components/RecordFormFields.tsx 据此渲染胶囊选项，其余键是自由文本）；
+  - unit 期望值：src/db/seed.ts 的 unit 列。
+  本迁移已三次因「较晚确定的契约没有回头传播到迁移脚本」翻车（备份 schema
+  形状、endedAt 不变量、detail 键名/枚举值——辅食 name≠foodName 导致
+  有名称的辅食在 CSV「名称」列为空），所以产出前由 assert_output_schema 逐条
+  校验「键集合 ⊆ inputSchema 键集合」「枚举值 ∈ 胶囊选项」「unit/side 合法」，
+  任一违反即报错退出。**改动 seed.ts / recordSchema.ts 时必须同步本脚本的
+  APP_EXPECTED_* 常量表**（scripts/test_migrate_babylife_xlsx.py 里有一份
+  显式拷贝的单测守住这张表；它读不了 TS，靠人肉同步）。
+──────────────────────────────────────────────────────────────────────────────
 
 输出除字段形状外，还必须满足以下**语义不变量**（生成后、写文件前由
 assert_output_invariants 逐条自检，任一不成立即报错退出、不产出任何文件；
@@ -26,7 +39,11 @@ assert_output_invariants 逐条自检，任一不成立即报错退出、不产�
    记录 endedAt > startedAt（真实时长区间）。
 3. 其余 metricKind（volume / count / measure / text）是瞬时事件，endedAt
    一律等于 startedAt（直接用 startedAt 的原值，不新造时间，也不保留源里
-   的「结束时间」）。
+   的「结束时间」；源带不同结束时间的非时长记录在报告 §8.1 逐条告警）。
+4. detail 键集合 ⊆ 该 typeId 的 inputSchema（src/db/seed.ts）、枚举键取值 ∈
+   DETAIL_PILL_OPTIONS 选项（src/components/recordSchema.ts）、unit ∈
+   {None, 类型单位}、side ∈ {None, left, right, both}——由
+   assert_output_schema 逐条自检（同上，违反即报错退出）。
 ──────────────────────────────────────────────────────────────────────────────
 
 用法：
@@ -121,6 +138,95 @@ EMPTY_RAW_CATEGORIES = frozenset({'missing_source_value', 'missing_source_name'}
 # 「ended_at IS NULL」唯一表示进行中，非时长记录留 null 会被误判为进行中、
 # 首页冒出常驻计时条（M2b-2 在 App 侧落地，迁移输出必须遵守同一条约定）。
 DURATION_TYPE_IDS = frozenset({'sleep', 'breastfeed'})
+
+# ── App 侧权威期望表（同步义务见模块头部 ⚠ 段）─────────────────────────────
+# 来源（逐字段转抄，勿凭记忆改）：
+#   APP_EXPECTED_DETAIL_KEYS ← src/db/seed.ts 的 inputSchema（JSON 数组字符串，
+#       null → 空集合；App 录入表单按它渲染字段，多余键不会被任何表单展示，
+#       CSV 导出也只读这些键，schema 外键等于丢失）；
+#   APP_EXPECTED_UNIT        ← src/db/seed.ts 的 unit 列（记录 unit 只允许
+#       None 或该类型的单位；App 自己录入时也只在 amount 非空时写 type.unit，
+#       见 app/record/[typeId].tsx 的 unit 分支）；
+#   APP_ENUM_OPTIONS         ← src/components/recordSchema.ts 的
+#       DETAIL_PILL_OPTIONS（这些键的取值必须是选项之一；其余 detail 键是
+#       自由文本，无取值约束）。
+# 改动 seed.ts / recordSchema.ts 时必须同步这里，并同步
+# scripts/test_migrate_babylife_xlsx.py 里的显式拷贝断言。
+APP_EXPECTED_DETAIL_KEYS = {
+    'sleep': frozenset(),
+    'breastfeed': frozenset({'leftMinutes', 'rightMinutes', 'startSide'}),
+    'formula': frozenset(),
+    'breastmilk_bottle': frozenset(),
+    'solid': frozenset({'foodName', 'amountRatio'}),
+    'water': frozenset(),
+    'pee': frozenset({'amountRatio'}),
+    'diaper': frozenset({'diaperKind'}),
+    'stool': frozenset({'amountRatio', 'consistency', 'color'}),
+    'vitamin_ad': frozenset({'dosage'}),
+    'iron': frozenset({'dosage'}),
+    'bath': frozenset(),
+    'pump': frozenset({'durationMinutes'}),
+    'puree': frozenset({'dosage'}),
+    'calcium': frozenset({'dosage'}),
+    'dha': frozenset({'dosage'}),
+    'temperature': frozenset({'method'}),
+    'medication': frozenset({'drugName', 'dosage', 'route'}),
+    'vaccine': frozenset({'vaccineName', 'doseNumber', 'site'}),
+    'symptom': frozenset({'symptom', 'severity'}),
+    'height': frozenset(),
+    'weight': frozenset(),
+    'head_circumference': frozenset(),
+}
+
+APP_EXPECTED_UNIT = {
+    'sleep': None,
+    'breastfeed': None,
+    'formula': 'ml',
+    'breastmilk_bottle': 'ml',
+    'solid': None,
+    'water': 'ml',
+    'pee': None,
+    'diaper': None,
+    'stool': None,
+    'vitamin_ad': None,
+    'iron': None,
+    'bath': None,
+    'pump': 'ml',
+    'puree': None,
+    'calcium': None,
+    'dha': None,
+    'temperature': '℃',
+    'medication': None,
+    'vaccine': None,
+    'symptom': None,
+    'height': 'cm',
+    'weight': 'kg',
+    'head_circumference': 'cm',
+}
+
+APP_ENUM_OPTIONS = {
+    'amountRatio': ('少', '中', '多'),
+    'consistency': ('膏', '干', '稀'),
+    'color': ('黄', '绿', '棕', '黑', '白'),
+    'method': ('腋', '额', '耳', '肛'),
+    'severity': ('轻', '中', '重'),
+}
+
+# record.side 的允许取值（App 侧直接哺乳的侧别语义；源数据用 左侧/右侧/两侧，
+# 在 _h_breast 的 side_map 映射为英文键）
+APP_SIDE_VALUES = frozenset({'left', 'right', 'both'})
+
+# 源「大便-描述」列的量词 → App 胶囊选项（recordSchema DETAIL_PILL_OPTIONS
+# 的 amountRatio）映射。源词汇 量少/量中等/量多 与选项 少/中/多 一一对应，
+# 不在表内又不在选项里的值交由 assert_output_schema 报错退出（绝不静默丢弃）。
+AMOUNT_RATIO_SOURCE_MAP = {
+    '量少': '少',
+    '量中等': '中',
+    '量多': '多',
+    '少': '少',
+    '中': '中',
+    '多': '多',
+}
 
 # 可选期望条数对账表（默认留空；如需按源表人工对账可自行填入，绝不参与解析）
 EXPECTED_COUNTS = {}
@@ -408,17 +514,21 @@ def _measure_handler(type_id, value_col):
     return handler
 
 
-def _named_handler(type_id):
-    """用药/疫苗这类「名称」型 sheet 的处理函数。"""
+def _named_handler(type_id, name_key):
+    """用药/疫苗这类「名称」型 sheet 的处理函数。
+
+    name_key 是该 typeId 在 src/db/seed.ts inputSchema 里的名称键
+    （medication → drugName、vaccine → vaccineName），不是泛用的 'name'。
+    """
 
     def handler(self, sheet, rownum, row, start):
         detail = {}
         name = txt(row, '名称')
         if name:
-            detail['name'] = name
+            detail[name_key] = name
         else:
             self.warn('missing_source_name', sheet, rownum,
-                      '「名称」为空，detail.name 缺失（源单元格为空）', raw='')
+                      '「名称」为空，detail.%s 缺失（源单元格为空）' % name_key, raw='')
         return self._record(type_id, start, None, detail=detail, note=txt(row, '备注'))
 
     return handler
@@ -434,6 +544,13 @@ class Migrator:
         self.sheet_stats = []      # [{'sheet','base','status','count'}]
         self.custom_types = {}     # 动态 typeId → 原始活动名
         self._auto_seq = 0
+        # 源行带「结束时间」但被覆写为 startedAt 的非时长记录（报告 §8 逐条
+        # 列出；覆写本身保留——不变量优先，见 _record 内注释）
+        self.overwrites = []
+        # 当前正在处理的源行（sheet 名, Excel 行号），供 _record 记录覆写来源
+        self._row_ctx = ('-', '-')
+        # 因 schema 外键被移除的 detail.statedMinutes 计数（按 typeId）
+        self.stated_minutes_dropped = {}
 
     # ---- 基础设施 ----
 
@@ -448,6 +565,16 @@ class Migrator:
 
     def _record(self, type_id, start, end, amount=None, unit=None,
                 count=None, side=None, detail=None, note=''):
+        # unit 只允许 None 或该类型的权威单位（seed.ts unit 列）。源「量」列
+        # 偶有裸数字（无单位）：App 自己录入时也是 amount 非空就写 type.unit
+        # （app/record/[typeId].tsx），这里对齐同一行为并告警，绝不用猜的单位。
+        if unit is None and amount is not None:
+            canonical = APP_EXPECTED_UNIT.get(type_id)
+            if canonical is not None:
+                unit = canonical
+                self.warn('unit_defaulted', self._row_ctx[0], self._row_ctx[1],
+                          '「量」无单位，按类型缺省单位 %s 补记（对齐 App 录入行为）'
+                          % canonical, raw='')
         # detail 的 DB 列是 TEXT（src/db/schema.ts），App 校验要求「JSON 字符串
         # 或 null」（src/logic/backup.ts isStrOrNull）——嵌套对象会被整包拒绝。
         # 空对象序列化为 null（不是缺键：records[i] 每个键都必须存在且类型正确）。
@@ -455,6 +582,16 @@ class Migrator:
             # 非时长类型是瞬时事件：endedAt 一律写 startedAt（用原值，不新造
             # 时间，也不保留源「结束时间」、不留 null）——App 以
             # 「ended_at IS NULL」唯一表示进行中（PRD §5「实现约定」第三条）。
+            # 源行真的带了不同「结束时间」的，记入 overwrites 供报告 §8 逐条
+            # 告警（覆写保留，不变量优先；非时长类型的「结束时间」无对应语义）。
+            if end is not None and end != start:
+                self.overwrites.append({
+                    'sheet': self._row_ctx[0],
+                    'row': self._row_ctx[1],
+                    'typeId': type_id,
+                    'startedAt': start,
+                    'sourceEndedAt': end,
+                })
             end = start
         rec = {
             'id': None,  # 排序后统一编号
@@ -594,6 +731,7 @@ class Migrator:
             start = self._start_ms(sheet_name, rownum, row, time_col)
             if start is None:
                 continue
+            self._row_ctx = (sheet_name, rownum)
             rec = handler(self, sheet_name, rownum, row, start)
             if rec is not None:
                 self._auto_seq += 1
@@ -644,7 +782,12 @@ class Migrator:
                           '缺少结束时间且「量」无法反推，endedAt 置空', raw=raw_q)
         detail = {}
         if stated is not None:
-            detail['statedMinutes'] = stated
+            # 源「量」（分钟）只用于缺结束时间时的反推（规则 5），不写入
+            # detail：breastfeed 的 inputSchema（src/db/seed.ts）只有
+            # leftMinutes/rightMinutes/startSide，statedMinutes 是 schema 外键，
+            # App 与 CSV 都不读取；时长以时间戳差为权威（规则 4）。
+            self.stated_minutes_dropped['breastfeed'] = \
+                self.stated_minutes_dropped.get('breastfeed', 0) + 1
         for col, key in (('左侧时长', 'leftMinutes'), ('右侧时长', 'rightMinutes')):
             raw_v = txt(row, col)
             if raw_v:
@@ -686,13 +829,23 @@ class Migrator:
                       % (stated, actual_min), raw=raw_d)
         detail = {}
         if stated is not None:
-            detail['statedMinutes'] = stated
+            # 源「时长」列（分钟）不写入 detail：sleep 的 inputSchema（src/db/
+            # seed.ts）为 null（无任何额外键），statedMinutes 是 schema 外键，
+            # App 与 CSV 都不读取；时长以时间戳差为权威（规则 4），与「时长」
+            # 列的偏差已由 duration_mismatch 告警保留在报告里。
+            self.stated_minutes_dropped['sleep'] = \
+                self.stated_minutes_dropped.get('sleep', 0) + 1
         return self._record('sleep', start, end, detail=detail, note=txt(row, '备注'))
 
     def _h_stool(self, sheet, rownum, row, start):
         detail = {}
-        amount_ratio = txt(row, '描述')
-        if amount_ratio:
+        amount_ratio = AMOUNT_RATIO_SOURCE_MAP.get(txt(row, '描述'))
+        if amount_ratio is not None:
+            if amount_ratio != txt(row, '描述'):
+                self.warn('amount_ratio_mapped', sheet, rownum,
+                          '大便「描述」%r 不在 App 胶囊选项（少/中/多）内，'
+                          '按最近选项映射为 %r' % (txt(row, '描述'), amount_ratio),
+                          raw=txt(row, '描述'))
             detail['amountRatio'] = amount_ratio
         consistency = txt(row, '备注')
         if consistency:
@@ -721,9 +874,15 @@ class Migrator:
         if kind == 'count':
             count = value
         elif kind == 'consistency':
-            detail['consistency'] = value
-            self.warn('note_as_consistency', sheet, rownum,
-                      '换尿布「备注」为性状描述，存入 detail.consistency（count=1）', raw=value)
+            # 换尿布的 inputSchema（src/db/seed.ts）只有 diaperKind，没有
+            # consistency 键——源备注里的性状词映射到最近的合法键 diaperKind
+            # （App 表单自由文本，CSV count 族「量」列读取 diaperKind），
+            # 不静默丢弃；取值 膏/干/稀 本身合法（consistency 胶囊选项）。
+            detail['diaperKind'] = value
+            self.warn('note_as_diaper_kind', sheet, rownum,
+                      '换尿布「备注」为性状描述 %r，inputSchema 无 consistency '
+                      '键，映射到最近的合法键 diaperKind（count=1）' % value,
+                      raw=value)
         elif kind == 'other':
             self.warn('note_unrecognized', sheet, rownum,
                       '换尿布「备注」非数字也非性状词，保留为备注，count=1', raw=value)
@@ -741,10 +900,13 @@ class Migrator:
         detail = {}
         name = txt(row, '名称')
         if name:
-            detail['name'] = name
+            # 键名以 src/db/seed.ts 的 solid inputSchema 为准：foodName
+            # （CSV named 族「名称」列读取 detail.foodName；曾误写 'name'
+            # 导致有名称的辅食在 CSV「名称」列为空）。
+            detail['foodName'] = name
         else:
             self.warn('missing_source_name', sheet, rownum,
-                      '「名称」为空，detail.name 缺失（源单元格为空）', raw='')
+                      '「名称」为空，detail.foodName 缺失（源单元格为空）', raw='')
         return self._record('solid', start, end, detail=detail, note=txt(row, '备注'))
 
     def _h_water(self, sheet, rownum, row, start):
@@ -769,7 +931,20 @@ class Migrator:
         detail = {}
         raw_value = txt(row, '名称或数值') or txt(row, '名字或数值')
         if raw_value:
-            detail['value'] = raw_value
+            expected = APP_EXPECTED_DETAIL_KEYS.get(type_id, frozenset())
+            if 'dosage' in expected:
+                # AD/铁/钙/DHA/果泥的 inputSchema 是 ['dosage']：源「名称或数值」
+                # 映射到该键（不是泛用的 'value'）。
+                detail['dosage'] = raw_value
+            else:
+                # bath（inputSchema null）与动态自定义类型没有可承接的键：
+                # schema 外键会被 App/CSV 无视，按告警丢弃（不静默——报告 §6/§8
+                # 可见；真实数据集中该列对这些活动为空，本分支 0 条命中）。
+                self.warn('custom_value_dropped', sheet, rownum,
+                          '「名称或数值」%r 在类型 %s 的 inputSchema %s 中无对应键，'
+                          '已丢弃（不写入 schema 外键）'
+                          % (raw_value, type_id, sorted(expected) or '（空）'),
+                          raw=raw_value)
         return self._record(type_id, start, end, count=1, detail=detail,
                             note=txt(row, '备注'))
 
@@ -787,8 +962,8 @@ class Migrator:
         '体重': _measure_handler('weight', '体重'),
         '头围': _measure_handler('head_circumference', '头围'),
         '体温': _measure_handler('temperature', '体温'),
-        '用药': _named_handler('medication'),
-        '疫苗': _named_handler('vaccine'),
+        '用药': _named_handler('medication', 'drugName'),
+        '疫苗': _named_handler('vaccine', 'vaccineName'),
         '自定义项目': _h_custom,
     }
 
@@ -897,6 +1072,66 @@ def assert_output_invariants(records):
                          % (len(problems), '\n'.join(problems[:10])))
 
 
+def assert_output_schema(records):
+    """产出前逐条校验 detail 键/枚举取值/unit/side 与 App 期望一致（§头部 ⚠ 段）。
+
+    权威定义：APP_EXPECTED_DETAIL_KEYS / APP_EXPECTED_UNIT（src/db/seed.ts 的
+    inputSchema 与 unit 列）、APP_ENUM_OPTIONS（src/components/recordSchema.ts
+    的 DETAIL_PILL_OPTIONS）、APP_SIDE_VALUES（record.side：left/right/both）。
+    校验规则：
+      1. detail 键集合 ⊆ 该 typeId 的 inputSchema 键集合（键不多）；
+      2. 枚举键（APP_ENUM_OPTIONS）的取值必须在选项集合内（值不越界）；
+      3. unit 为 None，或等于该类型的权威单位；amount 非空且类型有单位时
+         必须等于该单位（对齐 App 录入行为）；
+      4. side 为 None 或 left/right/both。
+    任一违反抛 ValueError（main 报错退出，不产出任何文件）——不静默修正、
+    不静默丢弃；报错信息带记录 id/typeId/违规内容，供扩展映射表后重跑。
+    """
+    problems = []
+    for rec in records:
+        tid = rec['typeId']
+        rid = rec.get('id', '?')
+        expected_keys = APP_EXPECTED_DETAIL_KEYS.get(tid, frozenset())
+        detail = rec.get('detail')
+        try:
+            obj = json.loads(detail) if detail is not None else {}
+        except ValueError:
+            problems.append('%s (%s): detail 不是合法 JSON 字符串' % (rid, tid))
+            continue
+        if not isinstance(obj, dict):
+            problems.append('%s (%s): detail 反序列化后不是对象' % (rid, tid))
+            continue
+        extra = sorted(set(obj) - expected_keys)
+        if extra:
+            problems.append('%s (%s): detail 含 schema 外键 %s（inputSchema=%s）'
+                            % (rid, tid, extra, sorted(expected_keys)))
+        for key, value in obj.items():
+            options = APP_ENUM_OPTIONS.get(key)
+            if options is not None and value not in options:
+                problems.append('%s (%s): detail.%s=%r 不在允许取值 %s 内'
+                                % (rid, tid, key, value, list(options)))
+        unit = rec.get('unit')
+        canonical = APP_EXPECTED_UNIT.get(tid)
+        if unit is not None and unit != canonical:
+            problems.append('%s (%s): unit=%r 与类型单位 %r 不一致'
+                            % (rid, tid, unit, canonical))
+        if rec.get('amount') is not None and canonical is not None and unit != canonical:
+            problems.append('%s (%s): amount 非空但 unit=%r ≠ 类型单位 %r'
+                            % (rid, tid, unit, canonical))
+        side = rec.get('side')
+        if side is not None and side not in APP_SIDE_VALUES:
+            problems.append('%s (%s): side=%r 不在允许取值 %s 内'
+                            % (rid, tid, side, sorted(APP_SIDE_VALUES)))
+    if problems:
+        raise ValueError('输出 detail/unit/side 契约自检失败（共 %d 条违反，前 10 条）：\n%s'
+                         % (len(problems), '\n'.join(problems[:10])))
+
+
+def _fmt_local_ms(ms, tz):
+    """epoch 毫秒 → 'YYYY-MM-DD HH:mm:ss'（按迁移时区，供报告人工对照）。"""
+    return datetime.fromtimestamp(ms / 1000, tz).strftime('%Y-%m-%d %H:%M:%S')
+
+
 def build_report(input_name, sha256_hex, tz_text, exported_at, migrator, backup):
     records = backup['records']
     base_counts = {}
@@ -982,6 +1217,65 @@ def build_report(input_name, sha256_hex, tz_text, exported_at, migrator, backup)
             lines.append('结论: 存在 MISMATCH，请结合 warning 明细人工核对')
     else:
         lines.append('未配置 EXPECTED_COUNTS，合计迁移 %d 条；请结合上方明细与 warning 核对。' % len(records))
+
+    # ── §8 契约对齐告警（detail 键/枚举、unit、endedAt 覆写）──────────────
+    # 较晚确定的 App 侧契约必须回头传播到本脚本（已三次踩坑）。本节把「为
+    # 对齐契约而做的有损决策」逐类摊开，绝不静默。
+    lines.append('')
+    lines.append('## 8. 契约对齐告警（detail 键/枚举、unit、endedAt 覆写）')
+    lines.append('权威定义：detail 键集合 = src/db/seed.ts 的 inputSchema；枚举取值 = '
+                 'src/components/recordSchema.ts 的 DETAIL_PILL_OPTIONS；'
+                 'unit = seed.ts 的 unit 列。')
+
+    # 8.1 非时长记录源带「结束时间」→ 覆写为 startedAt（不变量优先）
+    lines.append('')
+    lines.append('### 8.1 源「结束时间」被覆写为 startedAt 的非时长记录（共 %d 条）'
+                 % len(migrator.overwrites))
+    if migrator.overwrites:
+        lines.append('理由：非时长类型（volume/count/measure/text）是瞬时事件，'
+                     '源里的「结束时间」没有对应语义；App 以「ended_at IS NULL」'
+                     '唯一表示进行中（PRD §5 实现约定），保留该值会产生幽灵计时条，'
+                     '故覆写为 startedAt。原始值如下，供人工核对。')
+    id_by_key = {}
+    for rec in backup['records']:
+        id_by_key[(rec['typeId'], rec['startedAt'])] = rec['id']
+    for ov in migrator.overwrites:
+        rid = id_by_key.get((ov['typeId'], ov['startedAt']), '?')
+        lines.append('- %s (%s) %s 第%s行: startedAt=%s, 源结束时间=%s（+%.1f 分钟）'
+                     ' → 覆写为 endedAt=startedAt=%s'
+                     % (rid, ov['typeId'], ov['sheet'], ov['row'],
+                        _fmt_local_ms(ov['startedAt'], migrator.tz),
+                        _fmt_local_ms(ov['sourceEndedAt'], migrator.tz),
+                        (ov['sourceEndedAt'] - ov['startedAt']) / 60000.0,
+                        _fmt_local_ms(ov['startedAt'], migrator.tz)))
+
+    # 8.2 schema 外键 statedMinutes 移除（sleep/breastfeed 全部行）
+    lines.append('')
+    lines.append('### 8.2 detail 键移除：statedMinutes（inputSchema 外键）')
+    lines.append('理由：sleep/breastfeed 的 inputSchema 不含 statedMinutes，App 与 CSV '
+                 '均不读取该键；时长以时间戳差为权威（规则 4），源「时长/量」列与'
+                 '时间差的偏差已由 duration_mismatch / derived_end_time 告警保留。')
+    if migrator.stated_minutes_dropped:
+        for tid, n in sorted(migrator.stated_minutes_dropped.items()):
+            lines.append('- %s: %d 条记录的 detail.statedMinutes 已移除' % (tid, n))
+    else:
+        lines.append('- 本次无')
+
+    # 8.3 枚举取值/键名映射（已知源词汇 → App 选项；逐条明细见 §6 同名类别）
+    lines.append('')
+    lines.append('### 8.3 枚举取值与键名映射')
+    lines.append('- 大便「描述」量词：量少→少、量中等→中、量多→多'
+                 '（amount_ratio_mapped；不在映射表又不在选项里的值会令 '
+                 'assert_output_schema 报错退出，绝不静默丢弃）')
+    lines.append('- 换尿布「备注」性状词：写入 detail.diaperKind'
+                 '（inputSchema 无 consistency 键；note_as_diaper_kind）')
+    lines.append('- 名称键：辅食 detail.name → foodName、用药 → drugName、'
+                 '疫苗 → vaccineName（CSV「名称」列按这三个键读取）')
+    lines.append('- 自定义项目「名称或数值」：AD/铁/钙/DHA/果泥 → detail.dosage；'
+                 '其余类型无可承接键，非空即丢弃并告警（custom_value_dropped）')
+    lines.append('- unit 规则：amount 非空而源未写单位时按类型缺省单位补记'
+                 '（unit_defaulted）；amount 为空则 unit 保持 null'
+                 '（与 App 录入行为一致）')
     return '\n'.join(lines) + '\n'
 
 
@@ -1034,6 +1328,8 @@ def run(input_path, out_dir, tz_text):
     # 语义不变量自检（模块头部清单）：任一不成立即在此抛 ValueError，
     # main 报错退出，不写任何输出文件。
     assert_output_invariants(backup['records'])
+    # detail 键/枚举取值/unit/side 契约自检（模块头部 ⚠ 段）：同上，报错退出。
+    assert_output_schema(backup['records'])
     report = build_report(path.name, sha256_hex, tz_text, exported_at, migrator, backup)
 
     out = Path(out_dir)
