@@ -3,7 +3,8 @@
  *
  * - 版本号从 app.json 读取（expo-constants 的 expoConfig，构建时由 prebuild
  *   嵌入应用），绝不硬编码——显示形如 v1.0.0 (2)；
- * - 隐私说明：零网络权限、数据仅在本机；
+ * - 隐私说明：不申请网络权限、数据保存在本机；系统级云备份是否包含本应用
+ *   数据由用户手机设置决定（allowBackup=true 保留，见 PRD §10）；
  * - 免责声明：非医疗器械、不提供医疗建议；
  * - 数据来源：生长曲线参考线 = WHO Child Growth Standards (2006)；
  *   （国家免疫规划来源说明留待 M3b 补数据后再加，此处不预写）
@@ -61,7 +62,7 @@ export default function AboutScreen() {
         <View style={[styles.card, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
           <Text style={[styles.label, { color: tokens.textSecondary }]}>隐私</Text>
           <Text testID="about-privacy" style={[styles.body, { color: tokens.textPrimary }]}>
-            本应用无网络权限，所有数据仅保存在本机；没有任何数据上传。
+            本应用不申请网络权限，不联网；数据保存在本机，应用不主动上传。手机系统自带的云备份是否包含本应用的数据，由你的手机设置决定。
           </Text>
         </View>
 

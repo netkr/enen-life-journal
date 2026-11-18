@@ -16,6 +16,7 @@
  */
 
 import { splitByLocalDay } from '../logic/duration.ts';
+import { buildSearchWhere, type SearchResultRow } from '../logic/search.ts';
 import type { Db } from './db.ts';
 import type { ActivityTypeRow, RecordRow } from './types.ts';
 
@@ -274,6 +275,37 @@ export function listRecordsBetween(db: Db, fromMs: number, toMs: number): Record
   return db.all<RecordRow>(
     'SELECT * FROM record WHERE is_deleted = 0 AND started_at >= ? AND started_at < ? ORDER BY started_at DESC, created_at DESC',
     [fromMs, toMs],
+  );
+}
+
+/* ----------------------------- 搜索（PRD §4.8） ----------------------------- */
+
+/** 搜索条件（页面输入框的原样文本；归一化与转义由 logic/search.ts 负责） */
+export interface SearchOptions {
+  keyword: string;
+  fromDate: string;
+  toDate: string;
+}
+
+/**
+ * 搜索未软删记录：关键词（note / detail / 活动类型中文名）+ 日期范围，
+ * started_at 倒序（同秒按 created_at 倒序，与时间轴一致）。
+ * where 片段由 buildSearchWhere 生成（固定结构 + ? 占位符，LIKE 已转义）；
+ * LEFT JOIN 保证类型被软删后其历史记录仍可按 note/detail 搜到。
+ * offsetMinutes 是相对 UTC 的偏移分钟数（+08:00 → 480），由调用方按设备时区传入。
+ */
+export function searchRecords(
+  db: Db,
+  opts: SearchOptions,
+  offsetMinutes: number,
+): SearchResultRow[] {
+  const { where, params } = buildSearchWhere(opts, offsetMinutes);
+  return db.all<SearchResultRow>(
+    `SELECT r.*, t.name AS type_name, t.metric_kind AS type_metric_kind, t.unit AS type_unit
+     FROM record r LEFT JOIN activity_type t ON t.id = r.type_id
+     WHERE r.is_deleted = 0${where}
+     ORDER BY r.started_at DESC, r.created_at DESC`,
+    params,
   );
 }
 

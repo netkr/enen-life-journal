@@ -108,6 +108,8 @@ export default function RootLayout() {
         <Stack.Screen name="data" options={{ headerShown: false }} />
         {/* 设置（M5a）：深色模式 + 时间格式，页面自绘头部 */}
         <Stack.Screen name="settings" options={{ headerShown: false }} />
+        {/* 搜索（PRD §4.8）：关键词 + 日期范围，页面自绘头部 */}
+        <Stack.Screen name="search" options={{ headerShown: false }} />
         {/* 关于（M5b）：版本 / 隐私 / 免责声明 / 数据来源 / 开源许可，页面自绘头部 */}
         <Stack.Screen name="about" options={{ headerShown: false }} />
       </Stack>
@@ -127,7 +129,7 @@ export default function RootLayout() {
             { top: insets.top + spacing.sm, backgroundColor: tokens.surface, borderColor: tokens.border },
           ]}>
           <Text style={[styles.disclaimerText, { color: tokens.textPrimary }]}>
-            本应用不是医疗器械，不提供医疗建议；生长曲线仅作参考，健康问题请咨询医生。所有数据仅保存在本机。
+            本应用不是医疗器械，不提供医疗建议；生长曲线仅作参考，健康问题请咨询医生。数据保存在本机。
           </Text>
           <Pressable
             testID="disclaimer-dismiss"

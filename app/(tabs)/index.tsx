@@ -8,6 +8,7 @@
  * - 进行中计时条：仅有进行中记录时出现（OngoingBar，时长每秒实时刷新）。
  * - 活动卡片流：listActivityTypes({ homeOnly: true }) 的每个类型一张卡
  *   （ActivityCard：上次距今 + 今天/近24小时两个口径 + 快捷录入 + 一键计时）。
+ * - 卡片流下方为功能入口链接：搜索（PRD §4.8）/ 全部活动 / 生长曲线 / 全部记录。
  */
 
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -101,6 +102,14 @@ export default function HomeScreen() {
           <ActivityCard key={t.id} type={t} summary={summaryById.get(t.id) ?? null} />
         ))}
       </View>
+
+      {/* 搜索（PRD §4.8，第二排 V1 保留项）：关键词 + 日期范围 */}
+      <Pressable
+        testID="search-entry"
+        onPress={() => router.push('/search')}
+        style={[styles.timelineLink, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+        <Text style={[styles.timelineLinkText, { color: tokens.primary }]}>搜索 ›</Text>
+      </Pressable>
 
       {/* 全部记录（M2c）与全部活动（M3a）入口：各有落地页才加；
           身高/体重/头围等非首页活动的唯一录入入口在「全部活动」 */}

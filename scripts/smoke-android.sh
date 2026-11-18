@@ -2555,6 +2555,150 @@ if ! assert_testid_exists "$ui_xml" mine-data-link; then
 fi
 echo "      about-back -> mine tab: OK"
 
+# --- [11h/13] search (PRD §4.8): home tab -> search-entry -> initial guide ---
+# Empty-query semantics (chosen, documented in PRD §4.8): the initial state shows
+# a guide text and does NOT list the whole table; search-result-count stays a
+# verifiable "共 0 条". `adb shell input text` is ASCII-only, so the keyword
+# path is exercised with 'zzzsmoke' (cannot match anything in the seeded data):
+# debounce (300ms) then the empty state 没有匹配的记录 must appear. Chinese
+# keyword matching is covered by tests/search.test.ts (not automatable here).
+echo "[11h/13] search: home tab -> search-entry -> empty guide -> zzzsmoke no-hit ..."
+home_node2="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*首页' | head -1)"
+if [ -z "$home_node2" ]; then
+  echo "FAIL: 首页 tab node not found in dump" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+home_bounds2="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$home_node2")"
+if [ -z "$home_bounds2" ]; then
+  echo "FAIL: 首页 tab node has no parsable bounds: $home_node2" >&2
+  exit 1
+fi
+read -r tap_x1 tap_y1 tap_x2 tap_y2 <<<"$home_bounds2"
+tap_x=$(( (tap_x1 + tap_x2) / 2 ))
+tap_y=$(( (tap_y1 + tap_y2) / 2 ))
+echo "      tapping 首页 tab at (${tap_x}, ${tap_y}) ..."
+"$adb_bin" -s "$serial" shell input tap "$tap_x" "$tap_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" search-entry; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      search-entry present on home: OK"
+if ! tap_testid search-entry; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" search-screen; then
+  echo "FAIL: tapping search-entry did not open the search screen" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      search-entry -> search-screen: OK"
+
+# status-bar guard: search page (self-drawn header, at rest)
+if ! assert_no_clickable_in_status_bar "search"; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+
+# Initial state: guide + count exactly 共 0 条 (a verifiable number, never a
+# full-table listing — see PRD §4.8 实施状态)
+search_count_text="$(text_of_testid search-result-count)"
+if [ "$search_count_text" != "共 0 条" ]; then
+  echo "FAIL: initial search-result-count is '$search_count_text', expected exactly '共 0 条'" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" search-empty-guide; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      initial state: search-result-count '共 0 条' + search-empty-guide present: OK"
+
+shot_search_init="$OUT_DIR/search-initial-$(date +%Y%m%d-%H%M%S).png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-search-init.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-search-init.png "$shot_search_init" >/dev/null
+echo "      search initial-state evidence: $shot_search_init"
+
+# ASCII no-hit keyword: focus the input, type zzzsmoke, wait out the 300ms
+# debounce + query, then require count 共 0 条 AND the empty state text.
+kw_coords="$(center_of "$ui_xml" search-keyword)"
+if [ -z "$kw_coords" ]; then
+  echo "FAIL: search-keyword has no parsable center" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+read -r kw_x kw_y <<<"$kw_coords"
+"$adb_bin" -s "$serial" shell input tap "$kw_x" "$kw_y"
+sleep 1
+"$adb_bin" -s "$serial" shell input text zzzsmoke
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+search_count_text="$(text_of_testid search-result-count)"
+if [ "$search_count_text" != "共 0 条" ]; then
+  echo "FAIL: after typing zzzsmoke search-result-count is '$search_count_text', expected exactly '共 0 条'" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" search-empty; then
+  echo "FAIL: no-hit search must render the empty state (search-empty missing)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+search_empty_text="$(text_of_testid search-empty)"
+if ! grep -qF '没有匹配的记录' <<<"$search_empty_text"; then
+  echo "FAIL: search-empty is '$search_empty_text', expected it to contain 没有匹配的记录" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      zzzsmoke -> search-result-count '共 0 条' + empty state '没有匹配的记录': OK"
+
+shot_search_empty="$OUT_DIR/search-empty-$(date +%Y%m%d-%H%M%S).png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-search-empty.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-search-empty.png "$shot_search_empty" >/dev/null
+echo "      search empty-state evidence: $shot_search_empty"
+
+# clear the input (backspace x9 > 8 chars); the guide must come back, proving
+# the state restore path (not just the first-render one)
+for _clear_i in 1 2 3 4 5 6 7 8 9; do
+  "$adb_bin" -s "$serial" shell input keyevent 67
+done
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" search-empty-guide; then
+  echo "FAIL: clearing the keyword did not restore the initial guide state" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      keyword cleared -> guide restored: OK"
+
+if ! tap_testid search-back; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" search-entry; then
+  echo "FAIL: search-back did not return to the home tab (search-entry missing)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      search-back -> home tab: OK"
+
 # --- [12/13] crash / ANR check in logcat (snapshot before exit) ---
 # Pattern is intentionally narrower than 'FATAL|AndroidRuntime|ANR|Force finishing':
 #  - our own adb shell tools (uiautomator/am/dumpsys) emit benign D/I 'AndroidRuntime'
@@ -2581,4 +2725,4 @@ if [ -n "$fail_reason" ]; then
   exit 1
 fi
 
-echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/import/post-import-ongoing-bar-absent/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, post-import mine re-read: $mine_guard_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / $shot"
+echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/import/post-import-ongoing-bar-absent/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text)/search(entry->screen + initial guide + count '共 0 条' + zzzsmoke no-hit empty state + clear->guide + back) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, post-import mine re-read: $mine_guard_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, search: initial '$search_count_text' + guide + ASCII 'zzzsmoke' -> no-hit empty state, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about/search), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / ${shot_search_init:-<none>} / ${shot_search_empty:-<none>} / $shot"
