@@ -506,6 +506,19 @@ schema_version → PRAGMA user_version
 - `activity_type.input_schema`：**JSON 数组字符串**，元素是该类型额外的 `detail` 键名，数组顺序即表单顺序；无额外字段时为 `NULL`。例：`stool` → `["amountRatio","consistency","color"]`，`temperature` → `["method"]`。
 - `record.ended_at` 的语义：**NULL 唯一地表示「进行中」**。因此非时长类型（`volume` / `count` / `measure` / `text`）在插入时把 `ended_at` 设为**与 `started_at` 相等**（瞬时事件，时长 0），而不是留 NULL。原因：`getOngoingRecord()` 以 `ended_at IS NULL` 判定进行中，若非时长记录留 NULL，它们会被误判为进行中，首页会冒出假的计时条（M2b-2 实测踩到过）。
 
+**数据契约表**：跨 TS / Python 两侧共享的数据契约，逐条标注权威定义位置与所有产出方/消费方——同一契约两侧各自实现时，必须对着同一权威定义核对（24 小时内曾因此产生 4 个真实缺陷，见各条「守卫它的检查」）。
+
+| 契约 | 权威定义 | 产出方 | 消费方 | 守卫它的检查 |
+|---|---|---|---|---|
+| 备份 schema 形状 | `src/logic/backup.ts` 的 `parseBackup` | App 导出（`buildBackup`）/ 迁移脚本 | App 导入（`restoreBackup`） | `tests/golden/backup-min.shape.json` 金标准 + `tests/backupShape.test.ts` / `scripts/test_migrate_babylife_xlsx.py`（`TestBackupGoldenShape`）两侧比对 |
+| `ended_at IS NULL` 唯一表示进行中 | PRD §5（上一条实现约定） | App 录入 / 迁移脚本 | 首页（`getOngoingRecord`）/ 时间轴 | 迁移脚本 `assert_output_invariants` 三条不变量 + 冒烟 [11e2] |
+| `detail` 键名与枚举 | `src/db/seed.ts`（inputSchema）+ `src/components/recordSchema.ts`（胶囊选项） | 迁移脚本 / 录入表单 | CSV 导出 / 编辑回填 | 迁移脚本 `assert_output_schema` 键/枚举断言 + `TestAppExpectedTableSync` 显式拷贝表 |
+| `unit` 取值 | `src/db/seed.ts`（unit 列） | 迁移脚本 / 录入 | CSV / 界面 | 迁移脚本 `assert_output_schema` unit 断言（同上） |
+| `side` 取值（left/right/both） | `src/db/seed.ts` | 迁移脚本 / 录入 | CSV / 界面 | 迁移脚本 `assert_output_schema` side 断言（`APP_SIDE_VALUES`，同上） |
+| 软删（永不 DELETE） | PRD §5 | App 删除 / 迁移 | 所有查询 | 迁移脚本（备份含 `is_deleted=1` 行）+ 查询层 `is_deleted = 0` 过滤 |
+
+每个校验函数都必须有负例测试：`scripts/test_migrate_babylife_xlsx.py` 的元守卫（`TestMetaGuardAssertFunctionsHaveNegativeTests`）会失败并列出没有任何测试引用的 `assert_*` / `validate*` 函数。
+
 **字段设计直接对着对标产品导出的缺陷来**（见表 §4.10）：`amount`/`unit` 分列、`count` 独立成列、语义字段进 `detail` JSON —— 这样 CSV 导出映射是 1:1，不用再做"从备注里猜"的反向解析。
 
 **`activity_type` 与 `input_schema` 的字段对照**

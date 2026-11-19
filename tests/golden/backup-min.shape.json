@@ -1,0 +1,82 @@
+{
+  "object": {
+    "activityTypes": {
+      "array": {
+        "object": {
+          "colorKey": "null",
+          "createdAt": "number",
+          "groupKey": "string",
+          "iconKey": "null",
+          "id": "string",
+          "inputSchema": "null",
+          "isBuiltin": "number",
+          "isDeleted": "number",
+          "isEnabled": "number",
+          "metricKind": "string",
+          "name": "string",
+          "showOnHome": "number",
+          "sortOrder": "number",
+          "unit": "null",
+          "updatedAt": "number",
+          "userModified": "number"
+        }
+      }
+    },
+    "appVersion": "string",
+    "baby": {
+      "object": {
+        "avatarKey": "null",
+        "birthdayDate": "null",
+        "birthdayTime": "null",
+        "createdAt": "number",
+        "gender": "null",
+        "name": "string",
+        "note": "string",
+        "updatedAt": "number"
+      }
+    },
+    "exportedAt": "string",
+    "format": "string",
+    "records": {
+      "array": {
+        "object": {
+          "amount": "number",
+          "count": "null",
+          "createdAt": "number",
+          "detail": "null",
+          "endedAt": "number",
+          "id": "string",
+          "isDeleted": "number",
+          "note": "string",
+          "side": "null",
+          "startedAt": "number",
+          "typeId": "string",
+          "unit": "string",
+          "updatedAt": "number"
+        }
+      }
+    },
+    "reminders": {
+      "array": {
+        "object": {
+          "atTime": "null",
+          "enabled": "number",
+          "id": "string",
+          "intervalMin": "number",
+          "kind": "string",
+          "lastFiredAt": "null",
+          "typeId": "string"
+        }
+      }
+    },
+    "schemaVersion": "number",
+    "settings": {
+      "array": {
+        "object": {
+          "key": "string",
+          "value": "string"
+        }
+      }
+    }
+  }
+}

@@ -481,6 +481,134 @@ test('严格校验：records[i] 多条错误带下标定位；typeId 必须可�
   }
 });
 
+/* ------------------------------ 严格校验：逐条拒绝规则补负例（复盘 B2） ------------------------------ */
+/* parseBackup 的每条拒绝分支都必须有负例（防「真空校验」）：上面已覆盖
+ * 不是 JSON / format / schemaVersion / records 非数组 / 缺 id / startedAt /
+ * 未知 typeId / baby 缺 name，此处补齐其余分支，每条规则至少一个负例。 */
+
+/** 在模板上补一个字段齐全的 activityTypes[0]，再逐字段破坏（activityTypes 各拒绝分支） */
+function withType(mutator: (t: Record<string, unknown>) => void): string {
+  return mutate((o) => {
+    const t: Record<string, unknown> = {
+      id: 't1', name: '类型', groupKey: 'custom', iconKey: null, colorKey: null,
+      metricKind: 'count', unit: null, inputSchema: null, sortOrder: 1,
+      showOnHome: 1, isBuiltin: 0, isEnabled: 1, userModified: 0, isDeleted: 0,
+      createdAt: 1, updatedAt: 1,
+    };
+    mutator(t);
+    o.activityTypes = [t];
+  });
+}
+
+/** 在模板上补一条字段齐全的 reminders[0]，再逐字段破坏 */
+function withReminder(mutator: (r: Record<string, unknown>) => void): string {
+  return mutate((o) => {
+    const r: Record<string, unknown> = {
+      id: 'rem1', typeId: 'formula', kind: 'interval', intervalMin: 180,
+      atTime: null, enabled: 1, lastFiredAt: null,
+    };
+    mutator(r);
+    o.reminders = [r];
+  });
+}
+
+test('严格校验：顶层与 baby 的其余拒绝分支（exportedAt/appVersion/baby 逐字段）', () => {
+  // 顶层必须是 JSON 对象（数组 / 字符串都拒绝）
+  expectRejected('[]', '顶层必须是 JSON 对象');
+  expectRejected('"a string"', '顶层必须是 JSON 对象');
+
+  // exportedAt / appVersion 必须是字符串（缺失与类型错两种）
+  expectRejected(mutate((o) => { delete o.exportedAt; }), 'exportedAt 必须是字符串');
+  expectRejected(mutate((o) => { o.exportedAt = 123; }), 'exportedAt 必须是字符串');
+  expectRejected(mutate((o) => { delete o.appVersion; }), 'appVersion 必须是字符串');
+  expectRejected(mutate((o) => { o.appVersion = 5; }), 'appVersion 必须是字符串');
+
+  // baby：非对象 / gender / birthdayDate / birthdayTime / avatarKey / note /
+  // createdAt / updatedAt
+  expectRejected(mutate((o) => { o.baby = '宝宝'; }), 'baby 必须是对象或 null');
+  expectRejected(mutate((o) => { (o.baby as Record<string, unknown>).gender = 1; }),
+    'baby.gender 必须是字符串或 null');
+  expectRejected(mutate((o) => { (o.baby as Record<string, unknown>).birthdayDate = []; }),
+    'baby.birthdayDate 必须是字符串或 null');
+  expectRejected(mutate((o) => { (o.baby as Record<string, unknown>).birthdayTime = {}; }),
+    'baby.birthdayTime 必须是字符串或 null');
+  expectRejected(mutate((o) => { (o.baby as Record<string, unknown>).avatarKey = 3; }),
+    'baby.avatarKey 必须是字符串或 null');
+  expectRejected(mutate((o) => { (o.baby as Record<string, unknown>).note = 7; }),
+    'baby.note 必须是字符串或 null');
+  expectRejected(mutate((o) => { (o.baby as Record<string, unknown>).createdAt = 'x'; }),
+    'baby.createdAt 必须是整数毫秒');
+  expectRejected(mutate((o) => { (o.baby as Record<string, unknown>).updatedAt = 1.5; }),
+    'baby.updatedAt 必须是整数毫秒');
+});
+
+test('严格校验：activityTypes 的逐字段拒绝分支（16 条规则各一负例）', () => {
+  expectRejected(mutate((o) => { delete o.activityTypes; }), 'activityTypes 必须是数组');
+  expectRejected(mutate((o) => { o.activityTypes = {}; }), 'activityTypes 必须是数组');
+  expectRejected(mutate((o) => { o.activityTypes = ['x']; }), 'activityTypes[0]：必须是对象');
+  expectRejected(withType((t) => { delete t.id; }), 'activityTypes[0]：缺少 id');
+  expectRejected(withType((t) => { t.name = 5; }), 'activityTypes[0]：缺少 name');
+  expectRejected(withType((t) => { delete t.groupKey; }), 'activityTypes[0]：缺少 groupKey');
+  expectRejected(withType((t) => { t.iconKey = 1; }), 'activityTypes[0]：iconKey 必须是字符串或 null');
+  expectRejected(withType((t) => { t.colorKey = true; }), 'activityTypes[0]：colorKey 必须是字符串或 null');
+  expectRejected(withType((t) => { t.metricKind = 'mystery'; }), 'metricKind 必须是 duration/volume/count/measure/text 之一');
+  expectRejected(withType((t) => { t.unit = 3; }), 'activityTypes[0]：unit 必须是字符串或 null');
+  expectRejected(withType((t) => { t.inputSchema = []; }), 'activityTypes[0]：inputSchema 必须是字符串或 null');
+  expectRejected(withType((t) => { t.sortOrder = 1.5; }), 'activityTypes[0]：sortOrder 必须是整数');
+  expectRejected(withType((t) => { t.showOnHome = 2; }), 'activityTypes[0]：showOnHome 必须是 0 或 1');
+  expectRejected(withType((t) => { t.isBuiltin = 'x'; }), 'activityTypes[0]：isBuiltin 必须是 0 或 1');
+  expectRejected(withType((t) => { t.isEnabled = null; }), 'activityTypes[0]：isEnabled 必须是 0 或 1');
+  expectRejected(withType((t) => { t.userModified = 1.5; }), 'activityTypes[0]：userModified 必须是 0 或 1');
+  expectRejected(withType((t) => { t.isDeleted = 2; }), 'activityTypes[0]：isDeleted 必须是 0 或 1');
+  expectRejected(withType((t) => { t.createdAt = 'x'; }), 'activityTypes[0]：createdAt 必须是整数毫秒');
+  expectRejected(withType((t) => { t.updatedAt = null; }), 'activityTypes[0]：updatedAt 必须是整数毫秒');
+});
+
+test('严格校验：records / reminders / settings 的其余拒绝分支', () => {
+  // records[i]：非对象 + startedAt 之外的逐字段规则
+  expectRejected(mutate((o) => { o.records = ['x']; }), 'records[0]：必须是对象');
+  expectRejected(mutate((o) => { (o.records as Array<Record<string, unknown>>)[0]!.endedAt = 'x'; }),
+    'endedAt 必须是整数毫秒或 null');
+  expectRejected(mutate((o) => { (o.records as Array<Record<string, unknown>>)[0]!.amount = 'x'; }),
+    'amount 必须是数字或 null');
+  expectRejected(mutate((o) => { (o.records as Array<Record<string, unknown>>)[0]!.unit = 3; }),
+    'unit 必须是字符串或 null');
+  expectRejected(mutate((o) => { (o.records as Array<Record<string, unknown>>)[0]!.count = 1.5; }),
+    'count 必须是整数或 null');
+  expectRejected(mutate((o) => { (o.records as Array<Record<string, unknown>>)[0]!.side = 0; }),
+    'side 必须是字符串或 null');
+  // detail：dict 顶替字符串（「真空校验」缺陷的镜像场景）必须被拒
+  expectRejected(mutate((o) => { (o.records as Array<Record<string, unknown>>)[0]!.detail = { a: 1 }; }),
+    'detail 必须是字符串或 null');
+  expectRejected(mutate((o) => { (o.records as Array<Record<string, unknown>>)[0]!.note = 5; }),
+    'note 必须是字符串或 null');
+  expectRejected(mutate((o) => { (o.records as Array<Record<string, unknown>>)[0]!.createdAt = 'x'; }),
+    'records[0]：createdAt 必须是整数毫秒');
+  expectRejected(mutate((o) => { (o.records as Array<Record<string, unknown>>)[0]!.updatedAt = null; }),
+    'records[0]：updatedAt 必须是整数毫秒');
+  expectRejected(mutate((o) => { (o.records as Array<Record<string, unknown>>)[0]!.isDeleted = 2; }),
+    'records[0]：isDeleted 必须是 0 或 1');
+
+  // reminders：数组性 + 逐字段
+  expectRejected(mutate((o) => { delete o.reminders; }), 'reminders 必须是数组');
+  expectRejected(mutate((o) => { o.reminders = {}; }), 'reminders 必须是数组');
+  expectRejected(mutate((o) => { o.reminders = ['x']; }), 'reminders[0]：必须是对象');
+  expectRejected(withReminder((r) => { delete r.id; }), 'reminders[0]：缺少 id');
+  expectRejected(withReminder((r) => { r.typeId = 5; }), 'reminders[0]：typeId 必须是非空字符串或 null');
+  expectRejected(withReminder((r) => { r.kind = ''; }), 'reminders[0]：缺少 kind');
+  expectRejected(withReminder((r) => { r.intervalMin = 'x'; }), 'reminders[0]：intervalMin 必须是整数或 null');
+  expectRejected(withReminder((r) => { r.atTime = 5; }), 'reminders[0]：atTime 必须是字符串或 null');
+  expectRejected(withReminder((r) => { r.enabled = 2; }), 'reminders[0]：enabled 必须是 0 或 1');
+  expectRejected(withReminder((r) => { r.lastFiredAt = 'x'; }), 'reminders[0]：lastFiredAt 必须是整数毫秒或 null');
+
+  // settings：数组性 + 逐字段
+  expectRejected(mutate((o) => { delete o.settings; }), 'settings 必须是数组');
+  expectRejected(mutate((o) => { o.settings = {}; }), 'settings 必须是数组');
+  expectRejected(mutate((o) => { o.settings = ['x']; }), 'settings[0]：必须是对象');
+  expectRejected(mutate((o) => { o.settings = [{ key: '', value: null }]; }), 'settings[0]：缺少 key');
+  expectRejected(mutate((o) => { o.settings = [{ key: 'k', value: 5 }]; }), 'settings[0]：value 必须是字符串或 null');
+});
+
 /* ------------------------------ CSV + zip 打包 ------------------------------ */
 
 test('CSV+zip：打包后逐文件解回，内容与直接生成的 CSV 完全一致（含 BOM）', () => {

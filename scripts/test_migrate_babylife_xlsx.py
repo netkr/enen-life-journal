@@ -7,9 +7,12 @@
     python3 scripts/test_migrate_babylife_xlsx.py
 """
 
+import ast
 import json
+import re
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from migrate_babylife_xlsx import (
     APP_ENUM_OPTIONS,
@@ -37,6 +40,67 @@ from migrate_babylife_xlsx import (
 
 TZ8 = timezone(timedelta(hours=8))
 DIAPER_WORDS = ('膏', '干', '稀')
+
+# 金标准（复盘落地 A）：由 App 侧 buildBackup 的真实产物经 describeShape 生成，
+# 存放于 tests/golden/backup-min.shape.json（生成：UPDATE_GOLDEN=1 npm test，
+# 见 tests/backupShape.test.ts）。两侧形状描述器的规则必须完全一致。
+GOLDEN_SHAPE_PATH = (Path(__file__).resolve().parent.parent
+                     / 'tests' / 'golden' / 'backup-min.shape.json')
+
+
+def describe_shape(value):
+    """与 src/logic/backupShape.ts 的 describeShape **完全同规则**的形状描述器。
+
+    规则（任何一侧不得单方面加规则，否则两侧比对失去意义）：
+    - null → "null"；str/bool/int/float → "string"/"boolean"/"number"
+    - 数组 → {'array': 首个元素的形状}；空数组 → {'array': 'empty'}
+    - 对象 → {'object': {键按字典序: 形状}}
+    - 其他类型 → 抛 TypeError，绝不静默归类
+    注意 bool 必须在 int 之前判断（bool 是 int 的子类）。
+    """
+    if value is None:
+        return 'null'
+    if isinstance(value, str):
+        return 'string'
+    if isinstance(value, bool):
+        return 'boolean'
+    if isinstance(value, (int, float)):
+        return 'number'
+    if isinstance(value, list):
+        if not value:
+            return {'array': 'empty'}
+        return {'array': describe_shape(value[0])}
+    if isinstance(value, dict):
+        return {'object': {key: describe_shape(value[key]) for key in sorted(value)}}
+    raise TypeError('describe_shape 收到不支持的类型: %r（形状未知，绝不静默归类）' % type(value))
+
+
+def _first_shape_diff(actual, golden, path=''):
+    """返回 actual 与 golden 的第一处形状差异 (path, actual, golden) 或 None。
+
+    与 src/logic/backupShape.ts 的 firstShapeDiff 同规则：对象键用 `a.b`，
+    数组元素（形状只取首个）用 `a[0].b`，「有元素 vs 空」差异报告在数组本身。
+    """
+    actual_is_prim = isinstance(actual, str)
+    golden_is_prim = isinstance(golden, str)
+    if actual_is_prim or golden_is_prim:
+        return None if actual == golden else (path or '<root>', actual, golden)
+    if ('array' in actual) != ('array' in golden):
+        return (path or '<root>', actual, golden)
+    if 'array' in actual:
+        a, g = actual['array'], golden['array']
+        if a == 'empty' or g == 'empty':
+            return None if a == g else (path or '<root>', actual, golden)
+        return _first_shape_diff(a, g, path + '[0]')
+    actual_obj, golden_obj = actual['object'], golden['object']
+    for key in sorted(set(actual_obj) | set(golden_obj)):
+        child = key if path == '' else path + '.' + key
+        if key not in actual_obj or key not in golden_obj:
+            return (child, actual_obj.get(key, '<键缺失>'), golden_obj.get(key, '<键缺失>'))
+        deeper = _first_shape_diff(actual_obj[key], golden_obj[key], child)
+        if deeper is not None:
+            return deeper
+    return None
 
 
 def epoch_ms(year, month, day, hour, minute, second=0):
@@ -443,6 +507,101 @@ class TestBackupShape(unittest.TestCase):
         rec = self.mig._record('sleep', 1000, 2000, detail={})
         self.assertIn('detail', rec)
         self.assertIsNone(rec['detail'])
+
+
+class TestBackupGoldenShape(unittest.TestCase):
+    """金标准跨侧对齐（复盘落地 A4）。
+
+    金标准 tests/golden/backup-min.shape.json 由 **App 侧 buildBackup 的真实
+    产物**经 describeShape 生成（tests/backupShape.test.ts，UPDATE_GOLDEN=1
+    写出，平时只比对）；本类用迁移脚本的**真实组装路径**（Migrator 各 _h_*
+    处理器 + build_backup，不另写一份期望结构）产出 BackupFile，用同一规则的
+    describe_shape 断言两边同形——两侧对着同一份由 App 真实产出的形状断言。
+
+    ⚠ 例外（理由必须写明）：比对时对 activityTypes / settings / reminders
+    三个数组允许迁移侧为「空」（{'array': 'empty'}）。理由：迁移不产出它们
+    （无自定义类型时 activityTypes 为空；settings / reminders 恒为空——导入
+    时这些表用库内既有值，备份里不必带），而金标准由 App 测试库产出、其中
+    它们是非空元素的形状。**非空时元素形状仍必须与金标准一致**：本用例通过
+    _h_custom 注册了一个自定义类型，activityTypes 非空 → 照常与金标准比对。
+    """
+
+    ALLOW_EMPTY_KEYS = ('activityTypes', 'settings', 'reminders')
+
+    def setUp(self):
+        mig = Migrator(TZ8)
+        # 与 App 侧金标准用例（tests/backupShape.test.ts seedShapeDb）同形状的
+        # 假行数据：喝水行 startedAt 最早 → 排序后 records[0]，其形状就是
+        # 金标准里 records 的元素形状，必须逐字段同形（amount/unit/note 非空、
+        # detail/side/count null、endedAt == startedAt）。
+        rows = [
+            (mig._h_water, '喝水（恩恩）', 2,
+             {'时间': '2025-06-16 09:00:00', '量': '30 ml', '备注': '测试备注'},
+             epoch_ms(2025, 6, 16, 9, 0)),
+            (mig._h_stool, '大便（恩恩）', 3,
+             {'时间': '2025-06-16 09:30:00', '描述': '少', '备注': '膏'},
+             epoch_ms(2025, 6, 16, 9, 30)),
+            (mig._h_pee, '小便（恩恩）', 4,
+             {'时间': '2025-06-16 10:00:00', '备注': '2'},
+             epoch_ms(2025, 6, 16, 10, 0)),
+            (mig._h_custom, '自定义项目（恩恩）', 5,
+             {'开始时间': '2025-06-16 11:00:00', '活动名称': '晒太阳', '名称或数值': ''},
+             epoch_ms(2025, 6, 16, 11, 0)),
+            (mig._h_sleep, '睡眠（恩恩）', 6,
+             {'开始时间': '2026-03-02 21:30:26', '结束时间': '2026-03-03 07:00:00',
+              '时长': '9小时30分钟'},
+             epoch_ms(2026, 3, 2, 21, 30, 26)),
+            (mig._h_breast, '母乳（恩恩）', 7,
+             {'开始时间': '2026-03-03 02:45:00', '结束时间': '2026-03-03 02:57:00',
+              '量': '12分钟', '选项': '左侧'},
+             epoch_ms(2026, 3, 3, 2, 45)),
+        ]
+        for seq, (handler, sheet, rownum, row, start) in enumerate(rows, 1):
+            rec = handler(sheet, rownum, row, start)
+            rec['_seq'] = seq
+            mig.records.append(rec)
+        self.backup = build_backup('2026-11-18T00:00:00+00:00', '1.0.0',
+                                   epoch_ms(2026, 11, 20, 8, 0), mig, '恩恩')
+        self.golden = json.loads(GOLDEN_SHAPE_PATH.read_text(encoding='utf-8'))
+
+    def _assert_golden_shape_matches(self, backup):
+        actual = describe_shape(backup)
+        actual_obj = dict(actual['object'])
+        golden_obj = dict(self.golden['object'])
+        for key in self.ALLOW_EMPTY_KEYS:
+            # 例外：迁移侧该数组为空 → 允许（理由见类 docstring）；非空照常比对
+            if actual_obj.get(key) == {'array': 'empty'}:
+                del actual_obj[key]
+                golden_obj.pop(key, None)
+        diff = _first_shape_diff({'object': actual_obj}, {'object': golden_obj})
+        if diff is None:
+            return
+        path, actual_node, golden_node = diff
+        self.fail('迁移产物形状与金标准不一致，第一处差异：%s（actual=%r golden=%r）'
+                  % (path, actual_node, golden_node))
+
+    def test_golden_shape_matches(self):
+        # 金标准 records 元素形状 = records[0]（describeShape 数组只取首个元素）；
+        # 固定第一条是喝水行（startedAt 最早），与 App 侧 seedShapeDb 的 rec-water
+        # 同形状——形状变了这里会报出 records[0].xxx 的路径。
+        self.assertEqual(self.backup['records'][0]['typeId'], 'water')
+        self._assert_golden_shape_matches(self.backup)
+
+    def test_negative_missing_app_version_is_rejected(self):
+        # 曾真实发生：迁移产物缺 appVersion 被 App 整包拒绝。金标准必须能抓住。
+        broken = dict(self.backup)
+        del broken['appVersion']
+        with self.assertRaises(AssertionError) as ctx:
+            self._assert_golden_shape_matches(broken)
+        self.assertIn('appVersion', str(ctx.exception))
+
+    def test_negative_settings_dict_is_rejected(self):
+        # 曾真实发生：迁移把 settings 写成对象而 App 要求数组。list→dict 必须被抓住。
+        broken = dict(self.backup)
+        broken['settings'] = {}
+        with self.assertRaises(AssertionError) as ctx:
+            self._assert_golden_shape_matches(broken)
+        self.assertIn('settings', str(ctx.exception))
 
 
 class TestEndedAtEqualsStartedAt(unittest.TestCase):
@@ -915,6 +1074,62 @@ class TestAssertOutputSchema(unittest.TestCase):
         rec = self._rec(detail='{"foodName": ')
         with self.assertRaises(ValueError):
             assert_output_schema([rec])
+
+    # ↓↓ 复盘 B1 补充的三条负例（类型错 / 键集合越界变体 / 枚举越界变体）——
+    #    「detail 传 dict 而非 str」正是「真空校验」缺陷的镜像场景：校验器
+    #    曾按 dict 检查已是字符串的 detail 导致 isinstance 恒 False、0 命中
+    #    假象；反向（dict 顶替 str）同样必须被拒，且按契约抛 ValueError。
+
+    def test_detail_dict_instead_of_string_is_rejected(self):
+        # 类型错：detail 必须是 JSON 字符串或 null（App 侧 isStrOrNull），dict 绝不静默通过
+        rec = self._rec(typeId='solid', amount=None, unit=None,
+                        detail={'foodName': '鸡蛋羹'})
+        with self.assertRaises(ValueError):
+            assert_output_schema([rec])
+
+    def test_sleep_with_food_name_key_is_rejected(self):
+        # 键集合越界：sleep 的 inputSchema 为 null（无任何额外键），加 foodName 即越界
+        rec = self._rec(typeId='sleep', amount=None, unit=None,
+                        detail=json.dumps({'foodName': '不该出现'}, ensure_ascii=False))
+        with self.assertRaises(ValueError):
+            assert_output_schema([rec])
+
+    def test_amount_ratio_duo_out_of_enum_is_rejected(self):
+        # 枚举越界：amountRatio 胶囊选项只有 少/中/多（recordSchema.ts）
+        rec = self._rec(typeId='stool', amount=None, unit=None,
+                        detail=json.dumps({'amountRatio': '很多'}, ensure_ascii=False))
+        with self.assertRaises(ValueError):
+            assert_output_schema([rec])
+
+
+class TestMetaGuardAssertFunctionsHaveNegativeTests(unittest.TestCase):
+    """元守卫（复盘 B3）：防止「真空校验」再发生。
+
+    断言迁移脚本里每个 `def assert_*` / `def validate*` 校验函数，在本测试
+    文件里都能找到**调用它**的测试（负例）。若未来新加了一个校验函数却没人
+    为它写负例测试 → 本守卫失败并列出函数名。
+
+    局限（如实声明）：本守卫只证明「有测试调用了它」（AST 级函数名检查），
+    不能证明那条测试真的是负例（断言抛错）——写测试的人仍须保证每个校验
+    函数至少有一条 assertRaises 负例；本守卫防的是「加了校验、连引用都没有」
+    的真空状态。
+    """
+
+    def test_every_assert_or_validate_function_is_referenced_by_tests(self):
+        mod_source = (Path(__file__).resolve().parent / 'migrate_babylife_xlsx.py').read_text(encoding='utf-8')
+        defined = re.findall(r'^def ((?:assert_|validate)\w+)\(', mod_source, re.M)
+        self.assertTrue(
+            defined,
+            '迁移脚本里应能找到 assert_*/validate* 校验函数（找不到说明检查模式失效）')
+        test_source = Path(__file__).resolve().read_text(encoding='utf-8')
+        called = set()
+        for node in ast.walk(ast.parse(test_source)):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                called.add(node.func.id)
+        missing = [name for name in defined if name not in called]
+        self.assertEqual(
+            missing, [],
+            '以下校验函数在测试文件里没有任何调用（缺负例测试）：%s' % missing)
 
 
 if __name__ == '__main__':

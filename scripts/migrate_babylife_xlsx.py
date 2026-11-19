@@ -1095,8 +1095,12 @@ def assert_output_schema(records):
         detail = rec.get('detail')
         try:
             obj = json.loads(detail) if detail is not None else {}
-        except ValueError:
-            problems.append('%s (%s): detail 不是合法 JSON 字符串' % (rid, tid))
+        # ⚠ TypeError 也必须接住：detail 若被塞成 dict/list（App 契约要求 JSON
+        # 字符串或 null，src/logic/backup.ts 的 isStrOrNull），json.loads 抛的是
+        # TypeError——绝不能让它带着无关异常炸出去，更不能静默通过（本函数的
+        # 契约是「违反即抛 ValueError，main 报错退出」）。
+        except (TypeError, ValueError):
+            problems.append('%s (%s): detail 不是合法 JSON 字符串（或不是字符串）' % (rid, tid))
             continue
         if not isinstance(obj, dict):
             problems.append('%s (%s): detail 反序列化后不是对象' % (rid, tid))
