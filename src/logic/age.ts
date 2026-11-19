@@ -75,6 +75,33 @@ function monthAnchor(b: Ymd, n: number): number {
   return Date.UTC(y, m - 1, d) / DAY_MS;
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/** 天数序号 → YYYY-MM-DD（UTC 语义，与 toDayNumber / monthAnchor 同一套） */
+function dayNumberToYmd(day: number): string {
+  const d = new Date(day * DAY_MS);
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+}
+
+/**
+ * 日期 + n 个日历月（目标月无同日 → 收敛到该月最后一天）+ 额外天数；
+ * 返回 YYYY-MM-DD。与 diffCalendar / monthAnchor 复用同一套日期规则，
+ * 是疫苗计划表（PRD §4.6）参考日期的唯一推算入口，不允许另写一套加月逻辑。
+ * 额外天数在加月之后按天叠加（跨月 / 跨年自然进位）。
+ * 格式非法或日期不存在时抛出 Error。
+ */
+export function addCalendarMonths(date: string, months: number, extraDays?: number): string {
+  const base = monthAnchor(parseYmd(date), months);
+  return dayNumberToYmd(base + (extraDays ?? 0));
+}
+
+/** YYYY-MM-DD → 天数序号（UTC 语义）；两个日期相差天数 = 序号相减（按日历日） */
+export function ymdDayNumber(date: string): number {
+  return toDayNumber(parseYmd(date));
+}
+
 /**
  * 按本地日历日计算生日到 on 的年/月/日分段与总天数。
  * birthday 晚于 on、日期格式非法或日期不存在时抛出 Error。

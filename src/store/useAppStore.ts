@@ -17,6 +17,7 @@ import {
   listActivityTypes,
   listGrowthMeasurements,
   listRecordsBetween,
+  listVaccineRecords,
   restoreRecord,
   saveBabyProfile,
   setSetting,
@@ -109,6 +110,10 @@ export interface AppState {
   growthRecords: RecordRow[];
   /** 进入生长曲线页时调用：重读宝宝档案 + 三类测量点（不做缓存；在档案页设置性别返回后即为最新） */
   loadGrowth: () => void;
+  /** 疫苗计划页：疫苗接种的未软删记录（started_at 升序），loadVaccines 时重读 */
+  vaccineRecords: RecordRow[];
+  /** 进入疫苗计划页时调用：重读宝宝档案 + 疫苗记录（不做缓存；在档案页改生日/性别返回后即为最新） */
+  loadVaccines: () => void;
   /** 用户设置（M5a）：init 从 settings 表加载；写入后立即生效并持久化 */
   settings: AppSettings;
   /** 设置深色模式：写库 + 立即更新内存（界面即时切换） */
@@ -173,6 +178,7 @@ export const useAppStore = create<AppState>()((set) => ({
   timelineDays: [],
   undoId: null,
   growthRecords: [],
+  vaccineRecords: [],
   error: null,
   settings: DEFAULT_SETTINGS,
   disclaimerSeen: false,
@@ -297,6 +303,16 @@ export const useAppStore = create<AppState>()((set) => ({
       // baby 一并重读：在档案页设置性别/生日后返回生长曲线页，立即生效
       const db = getDb();
       set({ baby: getBabyProfile(db), growthRecords: listGrowthMeasurements(db), error: null });
+    } catch (e) {
+      set({ error: errorMessage(e) });
+    }
+  },
+
+  loadVaccines: () => {
+    try {
+      // baby 一并重读：在档案页改生日/性别后返回疫苗计划页，立即生效
+      const db = getDb();
+      set({ baby: getBabyProfile(db), vaccineRecords: listVaccineRecords(db), error: null });
     } catch (e) {
       set({ error: errorMessage(e) });
     }

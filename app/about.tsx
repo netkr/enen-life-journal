@@ -7,7 +7,7 @@
  *   数据由用户手机设置决定（allowBackup=true 保留，见 PRD §10）；
  * - 免责声明：非医疗器械、不提供医疗建议；
  * - 数据来源：生长曲线参考线 = WHO Child Growth Standards (2006)；
- *   （国家免疫规划来源说明留待 M3b 补数据后再加，此处不预写）
+ *   免疫程序 = 国家免疫规划疫苗儿童免疫程序及说明（2026 年版），国家疾控局；
  * - 开源许可：列出主要依赖；
  * - 页面自绘头部（返回 + 标题），与 settings / growth 同策略。
  */
@@ -76,7 +76,7 @@ export default function AboutScreen() {
         <View style={[styles.card, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
           <Text style={[styles.label, { color: tokens.textSecondary }]}>数据来源</Text>
           <Text testID="about-sources" style={[styles.body, { color: tokens.textPrimary }]}>
-            生长曲线参考线：WHO Child Growth Standards (2006)。
+            {'生长曲线参考线：WHO Child Growth Standards (2006)。\n免疫程序：国家免疫规划疫苗儿童免疫程序及说明（2026 年版），国家疾病预防控制局，国疾控卫免发〔2026〕16 号。'}
           </Text>
         </View>
 

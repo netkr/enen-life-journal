@@ -384,6 +384,19 @@ export function listGrowthMeasurements(db: Db): RecordRow[] {
   );
 }
 
+/* --------------------------- 疫苗计划（PRD §4.6 / D5） --------------------------- */
+
+/**
+ * 全部疫苗接种的未软删记录（type_id='vaccine'），started_at 升序、
+ * 同秒按 created_at 升序（计划表匹配取最早 startedAt，SQL 升序保证确定性）。
+ */
+export function listVaccineRecords(db: Db): RecordRow[] {
+  return db.all<RecordRow>(
+    'SELECT * FROM record WHERE is_deleted = 0 AND type_id = ? ORDER BY started_at ASC, created_at ASC',
+    ['vaccine'],
+  );
+}
+
 /* ----------------------------- 设置（M5a） ----------------------------- */
 
 /** 读单个设置键；键不存在时返回 null（调用方按默认值处理） */

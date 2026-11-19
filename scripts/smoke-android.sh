@@ -2699,6 +2699,105 @@ if ! assert_testid_exists "$ui_xml" search-entry; then
 fi
 echo "      search-back -> home tab: OK"
 
+# --- [11i/13] vaccines (PRD §4.6 / D5): home entry -> plan page asserts ---
+# 2026 年版国家免疫规划疫苗计划表页：自绘头部 + 汇总行 + 剂次行 + P4 免责文案。
+# 冒烟档案（2025-04-25 出生、男生）下 HPV 不纳入、多条逾期 / 未到期行并存，
+# 这里证明页面真的渲染：标题、汇总、免责（仅供参考）、来源行、至少 1 行剂次。
+echo "[11i/13] vaccines: home-vaccines-link -> /vaccines ..."
+vax_link_coords="$(scroll_until_visible home-vaccines-link)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r vax_x vax_y <<<"$vax_link_coords"
+echo "      tapping home-vaccines-link at ($vax_x, $vax_y) ..."
+"$adb_bin" -s "$serial" shell input tap "$vax_x" "$vax_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" vaccines-screen; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      vaccines-screen present: OK"
+
+# status-bar guard: vaccines page (self-drawn header, at rest)
+if ! assert_no_clickable_in_status_bar "vaccines"; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+
+if ! assert_testid_text "$ui_xml" vaccines-title 疫苗计划; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" vaccines-summary; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      vaccines-title / vaccines-summary present: OK"
+
+# Dose rows: RN ScrollView clips off-screen children (removeClippedSubviews), so
+# rows are proven by a state-aware wait at the top of the list (re-dump between
+# attempts in case the first dump raced the render); failing here IS the
+# missing-rows failure.
+vaccine_row_count=0
+for attempt in 1 2 3; do
+  vaccine_row_count="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -oE 'resource-id="vaccine-row-[a-z0-9-]+"' | sort -u | grep -c . || true)"
+  if [ "$vaccine_row_count" -ge 1 ]; then
+    break
+  fi
+  echo "      no vaccine-row- node yet (attempt $attempt), waiting and re-dumping..."
+  sleep 2
+  if ! fresh_dump; then
+    exit 1
+  fi
+done
+if [ "$vaccine_row_count" -lt 1 ]; then
+  echo "FAIL: no vaccine-row-<id> node in the dump (expected at least 1 dose row)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      $vaccine_row_count vaccine-row- nodes in the top-of-list dump: OK"
+
+# The P4 disclaimer + source line sit below all dose rows: scroll down until the
+# disclaimer is visible, then assert its text and the source line there.
+scroll_until_visible vaccines-disclaimer >/dev/null || { dump_fail_summary "$ui_xml"; exit 1; }
+# P4 承诺（docs/PROMISES.md）：免责文案必须逐字在场且含「仅供参考」
+if ! assert_testid_text "$ui_xml" vaccines-disclaimer 仅供参考; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" vaccines-source; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+vax_bottom_rows="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -oE 'resource-id="vaccine-row-[a-z0-9-]+"' | sort -u | grep -c . || true)"
+if [ "$vax_bottom_rows" -ge "$vaccine_row_count" ]; then
+  vaccine_row_count="$vax_bottom_rows"
+fi
+echo "      vaccines-disclaimer(仅供参考) / vaccines-source present, $vaccine_row_count dose rows seen overall: OK"
+
+# visual evidence: the vaccines page (bottom = disclaimer + source in frame)
+shot_vaccines="$OUT_DIR/vaccines-$(date +%Y%m%d-%H%M%S).png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-vaccines.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-vaccines.png "$shot_vaccines" >/dev/null
+echo "      vaccines page evidence: $shot_vaccines"
+
+if ! tap_testid vaccines-back; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+# home was scrolled to the entry links before the push — scroll back to top
+scroll_home_to_top || { dump_fail_summary "$ui_xml"; exit 1; }
+if ! assert_testid_exists "$ui_xml" home-hero; then
+  echo "FAIL: vaccines-back did not return to home (home-hero missing)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      vaccines-back -> home: OK"
+
 # --- [12/13] crash / ANR check in logcat (snapshot before exit) ---
 # Pattern is intentionally narrower than 'FATAL|AndroidRuntime|ANR|Force finishing':
 #  - our own adb shell tools (uiautomator/am/dumpsys) emit benign D/I 'AndroidRuntime'
@@ -2725,4 +2824,4 @@ if [ -n "$fail_reason" ]; then
   exit 1
 fi
 
-echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/import/post-import-ongoing-bar-absent/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text)/search(entry->screen + initial guide + count '共 0 条' + zzzsmoke no-hit empty state + clear->guide + back) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, post-import mine re-read: $mine_guard_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, search: initial '$search_count_text' + guide + ASCII 'zzzsmoke' -> no-hit empty state, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about/search), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / ${shot_search_init:-<none>} / ${shot_search_empty:-<none>} / $shot"
+echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/import/post-import-ongoing-bar-absent/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text)/search(entry->screen + initial guide + count '共 0 条' + zzzsmoke no-hit empty state + clear->guide + back)/vaccines(title+summary+disclaimer+source, $vaccine_row_count dose rows, back->home) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, post-import mine re-read: $mine_guard_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, search: initial '$search_count_text' + guide + ASCII 'zzzsmoke' -> no-hit empty state, vaccines page: $vaccine_row_count dose rows visible, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about/search/vaccines), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / ${shot_search_init:-<none>} / ${shot_search_empty:-<none>} / $shot_vaccines / $shot"

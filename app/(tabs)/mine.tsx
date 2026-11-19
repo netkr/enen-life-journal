@@ -91,6 +91,14 @@ export default function MineScreen() {
         onPress={() => router.push('/about')}>
         <Text style={[styles.linkText, { color: tokens.primary }]}>关于（版本 / 隐私 / 免责声明）</Text>
       </Pressable>
+
+      {/* 疫苗计划入口（PRD §4.6 / D5）：2026 年版国家免疫规划程序表 */}
+      <Pressable
+        testID="mine-vaccines-link"
+        style={[styles.linkRow, { backgroundColor: tokens.surface, borderColor: tokens.border }]}
+        onPress={() => router.push('/vaccines')}>
+        <Text style={[styles.linkText, { color: tokens.primary }]}>疫苗计划（2026 版）</Text>
+      </Pressable>
     </View>
   );
 }

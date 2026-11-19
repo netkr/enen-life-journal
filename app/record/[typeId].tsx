@@ -67,9 +67,17 @@ export default function RecordModal() {
   // hook 必须在任何 early return 之前调用。
   const clockFormat = resolveClockFormat(useAppStore((s) => s.settings.timeFormat));
 
-  const params = useLocalSearchParams<{ typeId?: string | string[]; recordId?: string | string[] }>();
+  const params = useLocalSearchParams<{
+    typeId?: string | string[];
+    recordId?: string | string[];
+    /** 疫苗计划页带参预填（PRD §4.6 / D5）：仅新增模式生效，编辑模式不覆盖 */
+    vaccineName?: string | string[];
+    doseNumber?: string | string[];
+  }>();
   const typeId = Array.isArray(params.typeId) ? params.typeId[0] : params.typeId;
   const recordId = Array.isArray(params.recordId) ? params.recordId[0] : params.recordId;
+  const vaccineNameParam = Array.isArray(params.vaccineName) ? params.vaccineName[0] : params.vaccineName;
+  const doseNumberParam = Array.isArray(params.doseNumber) ? params.doseNumber[0] : params.doseNumber;
   // 带 recordId 查询参数即编辑模式
   const isEdit = recordId !== undefined;
 
@@ -114,18 +122,31 @@ export default function RecordModal() {
     existing === null || existing.count === null ? '1' : fmtNum(existing.count),
   );
   const [detail, setDetail] = useState<Record<string, string>>(() => {
-    if (existing === null || existing.detail === null) return {};
-    try {
-      const parsed: unknown = JSON.parse(existing.detail);
-      if (parsed === null || typeof parsed !== 'object') return {};
-      const out: Record<string, string> = {};
-      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-        if (typeof v === 'string') out[k] = v;
+    const fromRecord = (): Record<string, string> => {
+      if (existing === null || existing.detail === null) return {};
+      try {
+        const parsed: unknown = JSON.parse(existing.detail);
+        if (parsed === null || typeof parsed !== 'object') return {};
+        const out: Record<string, string> = {};
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof v === 'string') out[k] = v;
+        }
+        return out;
+      } catch {
+        return {};
       }
-      return out;
-    } catch {
-      return {};
+    };
+    if (existing !== null) return fromRecord(); // 编辑模式：保持记录已有值，不覆盖
+    // 新增模式：疫苗计划页带参预填（仅当该类型 detailKeys 含对应键时生效，
+    // 其他类型传了参数也无害）
+    const pre = fromRecord();
+    if (vaccineNameParam !== undefined && detailKeys.includes('vaccineName')) {
+      pre.vaccineName = vaccineNameParam;
     }
+    if (doseNumberParam !== undefined && detailKeys.includes('doseNumber')) {
+      pre.doseNumber = doseNumberParam;
+    }
+    return pre;
   });
   const [note, setNote] = useState(() => existing?.note ?? '');
   const [error, setError] = useState<string | null>(null);

@@ -126,6 +126,12 @@ export default function HomeScreen() {
         <Text style={[styles.timelineLinkText, { color: tokens.primary }]}>生长曲线 ›</Text>
       </Pressable>
       <Pressable
+        testID="home-vaccines-link"
+        onPress={() => router.push('/vaccines')}
+        style={[styles.timelineLink, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+        <Text style={[styles.timelineLinkText, { color: tokens.primary }]}>疫苗计划 ›</Text>
+      </Pressable>
+      <Pressable
         testID="home-timeline-link"
         onPress={() => router.push('/timeline')}
         style={[styles.timelineLink, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>

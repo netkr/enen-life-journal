@@ -18,7 +18,7 @@
 | P1 | `- **零网络权限**：APK 不申请 `android.permission.INTERNET`（并在构建时校验），没有任何数据上传；` | README.md 核心特点 | aapt2 dump permissions 中不得出现 android.permission.INTERNET（scripts/build-release.sh 已内置该校验） | 2026-11-20（对 android/app/build/outputs/apk/release/app-release.apk 实测：无 INTERNET 权限） |
 | P2 | `- **导入（JSON）= 按 `id` upsert 合并**（**永不删除数据**）：已存在的记录被备份中的版本覆盖；**备份里没有的记录会保留**。` | PRD.md §6 通用要求（L384） | tests/backup.test.ts 的合并语义负例：「合并而非替换：备份外的 3 条现有记录在恢复后原样保留」「baby 合并：备份 name 为空串时保留本机 name」 | 2026-11-20（npm test 全绿） |
 | P3 | `- **纯离线**：数据保存在本机 SQLite（expo-sqlite），无账号、无云端、无统计 SDK；` | README.md 核心特点 | 同 P1 的 APK 权限检查（无 INTERNET 权限）+ npm test 全绿（无网络依赖） | 2026-11-20（同 P1 实测） |
-| P4 | `**明确标注"仅供参考，以接种单位安排为准"**` | PRD.md §4.6 健康记录（L281） | 疫苗页文案断言——疫苗页尚未实现（app/、src/ 中无该文案），**待实现** | 待实现 |
+| P4 | `**明确标注"仅供参考，以接种单位安排为准"**` | PRD.md §4.6 健康记录（L281） | tests/vaccineSchedule.test.ts：断言 `src/data/vaccine-schedule.ts` 的免责声明逐字为「本计划表仅供参考，以接种单位实际安排为准。」且 `app/vaccines.tsx` 含 `vaccines-disclaimer` testID、直接引用 `VACCINE_SCHEDULE_META.disclaimer`（不另写一份文案） | 2026-11-20（npm test 239 全绿，疫苗页已实现） |
 | P5 | `导出 JSON / CSV 与导入，用户永远能拿到自己的数据` | PRD.md §1.3 核心价值主张（L46） | tests/backup.test.ts 导出→导入往返 + tests/csv.test.ts | 2026-11-20（npm test 全绿） |
 | P6 | `- 所有数据仅保存在本机；**卸载 App 会丢失全部数据**；` | README.md 数据与备份 | 暂无自动化断言（数据库仅落本机文件系统，属实现事实）——**人工检查点** | 暂无自动化 |
 
