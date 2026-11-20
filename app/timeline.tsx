@@ -48,8 +48,8 @@ export default function TimelineScreen() {
   return (
     <View testID="timeline-screen" style={[styles.container, { backgroundColor: tokens.bg }]}>
       <View style={styles.topBar}>
-        <Pressable testID="timeline-back" onPress={goBack} hitSlop={8}>
-          <Text style={[styles.backText, { color: tokens.primary }]}>‹ 返回</Text>
+        <Pressable testID="timeline-back" onPress={goBack} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}>
+          <Text style={[styles.backText, { color: tokens.primaryText }]}>‹ 返回</Text>
         </Pressable>
         <Text style={[styles.title, { color: tokens.textPrimary }]}>全部记录</Text>
         {/* 与返回按钮等宽的占位，让标题居中 */}

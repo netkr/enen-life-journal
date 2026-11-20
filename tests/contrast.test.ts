@@ -10,9 +10,12 @@ import { type ThemeTokens, darkTokens, lightTokens } from '../src/theme/tokens.t
  * 色值全部从 src/theme/tokens.ts **读取**（不抄数字进测试）：任何人改动色板，
  * 这个测试都会用 WCAG 2.x 公式重算并拦截不达标的组合。
  *
- * 覆盖的配对（light / dark 各一套，共 78 对）：
+ * 覆盖的配对（light / dark 各一套，共 90 对）：
  *  - textPrimary / textSecondary / textMuted 压在 bg / surface / sunken 上 ≥ 4.5（正文）
  *  - onPrimary 压在 primary 上 ≥ 4.5（按钮文字）
+ *  - primaryText / danger 压在 bg / surface / sunken 上 ≥ 4.5（可读强调文字 / 危险语义：
+ *    这两个 token 就是「文字版」的品牌色与危险色——页面 `color:` 禁用 primary，
+ *    一律走这两个，因此必须按正文 4.5 守卫，而不是图形 3.0）
  *  - light：每个分组 deep 压在对应 tint 上、以及压在 bg 上 ≥ 4.5
  *    dark：每个分组 deep 压在对应 tint 上、以及压在 surface 上 ≥ 4.5
  *    （dark 的 deep 即深色下的分组 glyph：图标 / 强调文字）
@@ -69,7 +72,7 @@ const TEXT_RATIO = 4.5;
 const GRAPHIC_RATIO = 3.0;
 const EPSILON = 1e-9;
 
-test('对比度回归守卫：tokens 全部 78 对配对达到 WCAG 要求', () => {
+test('对比度回归守卫：tokens 全部 90 对配对达到 WCAG 要求', () => {
   const failures: string[] = [];
   let checked = 0;
 
@@ -108,6 +111,12 @@ test('对比度回归守卫：tokens 全部 78 对配对达到 WCAG 要求', () 
     for (const bgKey of ['bg', 'surface'] as const) {
       check(scheme, 'primary', t.primary, bgKey, t[bgKey], GRAPHIC_RATIO);
     }
+    // 可读强调文字 / 危险语义压在三种底色上（2 × 3 对）——文字一律 4.5，不走图形 3.0
+    for (const textKey of ['primaryText', 'danger'] as const) {
+      for (const bgKey of ['bg', 'surface', 'sunken'] as const) {
+        check(scheme, textKey, t[textKey], bgKey, t[bgKey], TEXT_RATIO);
+      }
+    }
     // 图表色压在图表卡片底 surface 上（5 + 2 对）
     for (const lineKey of ['p3', 'p15', 'p50', 'p85', 'p97'] as const) {
       check(scheme, `chart.lines.${lineKey}`, t.chart.lines[lineKey], 'surface', t.surface, TEXT_RATIO);
@@ -119,10 +128,10 @@ test('对比度回归守卫：tokens 全部 78 对配对达到 WCAG 要求', () 
   checkScheme('light', lightTokens, 'bg');
   checkScheme('dark', darkTokens, 'surface');
 
-  // 两个 scheme 各 39 对 = 78 对；若 tokens.ts 新增/删减分组键，配对数会变化，
+  // 两个 scheme 各 45 对 = 90 对；若 tokens.ts 新增/删减分组键，配对数会变化，
   // 这里断言计数防止「漏检」静默发生（新增键自动被上面的循环覆盖，但计数锚点
   // 保证有人改结构时必须回来看这份清单）。
-  assert.equal(checked, 78, `配对数应为 78（两套各 39），实际 ${checked}`);
+  assert.equal(checked, 90, `配对数应为 90（两套各 45），实际 ${checked}`);
   assert.equal(
     failures.length,
     0,

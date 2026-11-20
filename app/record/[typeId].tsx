@@ -167,7 +167,7 @@ export default function RecordModal() {
         ]}>
         <Text
           testID="record-error"
-          style={[styles.error, { color: tokens.primary }]}>
+          style={[styles.error, { color: tokens.danger }]}>
           {type === null ? '未找到该活动类型' : '记录不存在或已删除'}
         </Text>
         <Pressable testID="record-cancel" onPress={() => router.replace('/')} style={styles.cancelLink}>
@@ -279,7 +279,7 @@ export default function RecordModal() {
         <Text testID="record-title" style={[styles.title, { color: tokens.textPrimary }]}>
           {isEdit ? `编辑${type.name}` : type.name}
         </Text>
-        <Pressable testID="record-cancel" onPress={onCancel} hitSlop={8}>
+        <Pressable testID="record-cancel" onPress={onCancel} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}>
           <Text style={[styles.cancelText, { color: tokens.textSecondary }]}>取消</Text>
         </Pressable>
       </View>
@@ -299,7 +299,7 @@ export default function RecordModal() {
                     testID={`time-minus-${m}`}
                     onPress={() => setStartOffsetMin(m)}
                     style={[styles.minusBtn, { borderColor: tokens.border, backgroundColor: tokens.surface }]}>
-                    <Text style={[styles.minusText, { color: tokens.primary }]}>-{m}分钟</Text>
+                    <Text style={[styles.minusText, { color: tokens.primaryText }]}>-{m}分钟</Text>
                   </Pressable>
                 ))}
               </View>
@@ -383,7 +383,7 @@ export default function RecordModal() {
           />
 
           {error !== null && (
-            <Text testID="record-error" style={[styles.error, { color: tokens.primary }]}>
+            <Text testID="record-error" style={[styles.error, { color: tokens.danger }]}>
               {error}
             </Text>
           )}
@@ -403,7 +403,7 @@ export default function RecordModal() {
               区域（远离输入法与手势条）；头部行已有安全区处理，不再被状态栏遮挡 */}
           {isEdit && (
             <Pressable testID="record-delete" onPress={onDelete} style={styles.deleteBtn}>
-              <Text style={[styles.deleteText, { color: tokens.primary }]}>删除这条记录</Text>
+              <Text style={[styles.deleteText, { color: tokens.danger }]}>删除这条记录</Text>
             </Pressable>
           )}
         </View>

@@ -41,7 +41,7 @@ export function DetailField({
                   style={[
                     styles.pillText,
                     { color: tokens.textPrimary },
-                    selected && { color: tokens.primary, fontWeight: '600' },
+                    selected && { color: tokens.primaryText, fontWeight: '600' },
                   ]}>
                   {opt}
                 </Text>

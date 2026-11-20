@@ -76,8 +76,8 @@ export default function VaccinesScreen() {
 
   const header = (
     <View style={styles.topBar}>
-      <Pressable testID="vaccines-back" onPress={goBack} hitSlop={8}>
-        <Text style={[styles.backText, { color: tokens.primary }]}>‹ 返回</Text>
+      <Pressable testID="vaccines-back" onPress={goBack} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}>
+        <Text style={[styles.backText, { color: tokens.primaryText }]}>‹ 返回</Text>
       </Pressable>
       <Text testID="vaccines-title" style={[styles.title, { color: tokens.textPrimary }]}>
         疫苗计划
@@ -110,7 +110,7 @@ export default function VaccinesScreen() {
 
   const statusColor = (view: VaccineDoseView): string => {
     if (view.status === 'done') return tokens.group.care.deep;
-    if (view.status === 'overdue') return tokens.primary;
+    if (view.status === 'overdue') return tokens.danger;
     return tokens.textSecondary;
   };
 
@@ -158,8 +158,8 @@ export default function VaccinesScreen() {
                   `/record/vaccine?vaccineName=${encodeURIComponent(view.name)}&doseNumber=${view.doseNumber}`,
                 )
               }
-              style={[styles.recordBtn, { backgroundColor: tokens.sunken }]}>
-              <Text style={[styles.recordBtnText, { color: tokens.primary }]}>记录</Text>
+              style={[styles.recordBtn, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+              <Text style={[styles.recordBtnText, { color: tokens.textPrimary }]}>记录</Text>
             </Pressable>
           </View>
         ))}
@@ -241,7 +241,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   rowTitle: {
-    fontSize: fontSize.md,
+    fontSize: fontSize.lg,
     fontWeight: fontWeight.semibold,
   },
   rowSub: {
@@ -257,8 +257,11 @@ const styles = StyleSheet.create({
   },
   recordBtn: {
     borderRadius: radius.sm,
-    paddingVertical: spacing.xs,
-    paddingHorizontal: spacing.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    minWidth: 64,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   recordBtnText: {
     fontSize: fontSize.sm,

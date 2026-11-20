@@ -129,7 +129,7 @@ export default function ProfileScreen() {
       </View>
 
       {error !== null && (
-        <Text testID="profile-error" style={[styles.error, { color: tokens.primary }]}>
+        <Text testID="profile-error" style={[styles.error, { color: tokens.danger }]}>
           {error}
         </Text>
       )}

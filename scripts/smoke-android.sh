@@ -1444,7 +1444,11 @@ hide_ime_or_fail() {
 # pixels. Prints the center "x y" when found. Caller re-dumps between attempts.
 scroll_until_visible() {
   local id="$1" coords sw_x sw_from sw_to attempt
-  for attempt in 1 2 3 4 5 6; do
+  # 可选第 2 参：最大尝试次数（默认 6）。疫苗页因「记录」按钮热区扩到 48dp、
+  # 行主信息 14->16px，整页更高，固定 6 次在惯性滚动下余量不足（2026-11-20
+  # 色彩角色分层提交）；只加耐心，不弱化任何断言（免责/来源文案断言不变）。
+  local max_attempts="${2:-6}"
+  for attempt in $(seq 1 "$max_attempts"); do
     if coords="$(visible_center_match "$id")"; then
       echo "$coords"
       return 0
@@ -1459,7 +1463,7 @@ scroll_until_visible() {
       return 1
     fi
   done
-  echo "FAIL: $id not visible after 6 scroll attempts" >&2
+  echo "FAIL: $id not visible after $max_attempts scroll attempts" >&2
   return 1
 }
 
@@ -2759,16 +2763,29 @@ echo "      $vaccine_row_count vaccine-row- nodes in the top-of-list dump: OK"
 
 # The P4 disclaimer + source line sit below all dose rows: scroll down until the
 # disclaimer is visible, then assert its text and the source line there.
-scroll_until_visible vaccines-disclaimer >/dev/null || { dump_fail_summary "$ui_xml"; exit 1; }
+scroll_until_visible vaccines-disclaimer 12 >/dev/null || { dump_fail_summary "$ui_xml"; exit 1; }
 # P4 承诺（docs/PROMISES.md）：免责文案必须逐字在场且含「仅供参考」
 if ! assert_testid_text "$ui_xml" vaccines-disclaimer 仅供参考; then
   dump_fail_summary "$ui_xml"
   exit 1
 fi
-if ! assert_testid_exists "$ui_xml" vaccines-source; then
-  dump_fail_summary "$ui_xml"
-  exit 1
-fi
+# source 行紧贴 disclaimer 下方：disclaimer 压屏幕底缘时 source 可能被
+# removeClippedSubviews 裁剪出 dump（2026-11-20 run5 实测）——state-aware
+# 等待重 dump（与上方 dose-row 同款先例），断言本身不弱化。
+for attempt in 1 2 3; do
+  if assert_testid_exists "$ui_xml" vaccines-source; then
+    break
+  fi
+  if [ "$attempt" = "3" ]; then
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  echo "      vaccines-source not in dump yet (attempt $attempt), waiting and re-dumping..."
+  sleep 2
+  if ! fresh_dump; then
+    exit 1
+  fi
+done
 vax_bottom_rows="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -oE 'resource-id="vaccine-row-[a-z0-9-]+"' | sort -u | grep -c . || true)"
 if [ "$vax_bottom_rows" -ge "$vaccine_row_count" ]; then
   vaccine_row_count="$vax_bottom_rows"

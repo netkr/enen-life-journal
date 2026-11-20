@@ -122,8 +122,8 @@ export default function SearchScreen() {
       testID="search-screen"
       style={[styles.container, { backgroundColor: tokens.bg, paddingTop: insets.top + spacing.md }]}>
       <View style={styles.topBar}>
-        <Pressable testID="search-back" onPress={goBack} hitSlop={8}>
-          <Text style={[styles.backText, { color: tokens.primary }]}>‹ 返回</Text>
+        <Pressable testID="search-back" onPress={goBack} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}>
+          <Text style={[styles.backText, { color: tokens.primaryText }]}>‹ 返回</Text>
         </Pressable>
         <Text style={[styles.title, { color: tokens.textPrimary }]}>搜索</Text>
         {/* 与返回按钮等宽的占位，让标题居中 */}
@@ -160,7 +160,7 @@ export default function SearchScreen() {
           />
         </View>
         {dateError !== null && (
-          <Text testID="search-date-error" style={[styles.dateError, { color: tokens.primary }]}>
+          <Text testID="search-date-error" style={[styles.dateError, { color: tokens.danger }]}>
             {dateError}
           </Text>
         )}

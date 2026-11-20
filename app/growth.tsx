@@ -87,8 +87,8 @@ export default function GrowthScreen() {
 
   const header = (
     <View style={styles.topBar}>
-      <Pressable testID="growth-back" onPress={goBack} hitSlop={8}>
-        <Text style={[styles.backText, { color: tokens.primary }]}>‹ 返回</Text>
+      <Pressable testID="growth-back" onPress={goBack} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}>
+        <Text style={[styles.backText, { color: tokens.primaryText }]}>‹ 返回</Text>
       </Pressable>
       <Text style={[styles.title, { color: tokens.textPrimary }]}>生长曲线</Text>
       <View style={styles.topBarSpacer} />

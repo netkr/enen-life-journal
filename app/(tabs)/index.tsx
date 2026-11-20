@@ -91,7 +91,7 @@ export default function HomeScreen() {
       </Pressable>
 
       {storeError !== null && (
-        <Text style={[styles.error, { color: tokens.primary }]}>数据加载失败：{storeError}</Text>
+        <Text style={[styles.error, { color: tokens.danger }]}>数据加载失败：{storeError}</Text>
       )}
 
       {/* 进行中计时条：仅有进行中记录时渲染，位置在头区下方、卡片流上方 */}
@@ -108,7 +108,7 @@ export default function HomeScreen() {
         testID="search-entry"
         onPress={() => router.push('/search')}
         style={[styles.timelineLink, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-        <Text style={[styles.timelineLinkText, { color: tokens.primary }]}>搜索 ›</Text>
+        <Text style={[styles.timelineLinkText, { color: tokens.primaryText }]}>搜索 ›</Text>
       </Pressable>
 
       {/* 全部记录（M2c）与全部活动（M3a）入口：各有落地页才加；
@@ -117,25 +117,25 @@ export default function HomeScreen() {
         testID="home-all-activities-link"
         onPress={() => router.push('/all-activities')}
         style={[styles.timelineLink, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-        <Text style={[styles.timelineLinkText, { color: tokens.primary }]}>全部活动 ›</Text>
+        <Text style={[styles.timelineLinkText, { color: tokens.primaryText }]}>全部活动 ›</Text>
       </Pressable>
       <Pressable
         testID="home-growth-link"
         onPress={() => router.push('/growth')}
         style={[styles.timelineLink, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-        <Text style={[styles.timelineLinkText, { color: tokens.primary }]}>生长曲线 ›</Text>
+        <Text style={[styles.timelineLinkText, { color: tokens.primaryText }]}>生长曲线 ›</Text>
       </Pressable>
       <Pressable
         testID="home-vaccines-link"
         onPress={() => router.push('/vaccines')}
         style={[styles.timelineLink, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-        <Text style={[styles.timelineLinkText, { color: tokens.primary }]}>疫苗计划 ›</Text>
+        <Text style={[styles.timelineLinkText, { color: tokens.primaryText }]}>疫苗计划 ›</Text>
       </Pressable>
       <Pressable
         testID="home-timeline-link"
         onPress={() => router.push('/timeline')}
         style={[styles.timelineLink, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-        <Text style={[styles.timelineLinkText, { color: tokens.primary }]}>全部记录 ›</Text>
+        <Text style={[styles.timelineLinkText, { color: tokens.primaryText }]}>全部记录 ›</Text>
       </Pressable>
     </ScrollView>
   );

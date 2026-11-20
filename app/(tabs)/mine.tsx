@@ -64,7 +64,7 @@ export default function MineScreen() {
             </Text>
           </>
         ) : (
-          <Text style={[styles.row, { color: tokens.primary }]}>{status.error}</Text>
+          <Text style={[styles.row, { color: tokens.danger }]}>{status.error}</Text>
         )}
       </View>
 
@@ -73,7 +73,7 @@ export default function MineScreen() {
         testID="mine-data-link"
         style={[styles.linkRow, { backgroundColor: tokens.surface, borderColor: tokens.border }]}
         onPress={() => router.push('/data')}>
-        <Text style={[styles.linkText, { color: tokens.primary }]}>数据（导出 / 导入）</Text>
+        <Text style={[styles.linkText, { color: tokens.primaryText }]}>数据（导出 / 导入）</Text>
       </Pressable>
 
       {/* 设置入口（M5a）：深色模式 / 时间格式 */}
@@ -81,7 +81,7 @@ export default function MineScreen() {
         testID="mine-settings-link"
         style={[styles.linkRow, { backgroundColor: tokens.surface, borderColor: tokens.border }]}
         onPress={() => router.push('/settings')}>
-        <Text style={[styles.linkText, { color: tokens.primary }]}>设置（外观 / 时间格式）</Text>
+        <Text style={[styles.linkText, { color: tokens.primaryText }]}>设置（外观 / 时间格式）</Text>
       </Pressable>
 
       {/* 关于入口（M5b）：版本 / 隐私 / 免责声明 / 数据来源 / 开源许可 */}
@@ -89,7 +89,7 @@ export default function MineScreen() {
         testID="mine-about-link"
         style={[styles.linkRow, { backgroundColor: tokens.surface, borderColor: tokens.border }]}
         onPress={() => router.push('/about')}>
-        <Text style={[styles.linkText, { color: tokens.primary }]}>关于（版本 / 隐私 / 免责声明）</Text>
+        <Text style={[styles.linkText, { color: tokens.primaryText }]}>关于（版本 / 隐私 / 免责声明）</Text>
       </Pressable>
 
       {/* 疫苗计划入口（PRD §4.6 / D5）：2026 年版国家免疫规划程序表 */}
@@ -97,7 +97,7 @@ export default function MineScreen() {
         testID="mine-vaccines-link"
         style={[styles.linkRow, { backgroundColor: tokens.surface, borderColor: tokens.border }]}
         onPress={() => router.push('/vaccines')}>
-        <Text style={[styles.linkText, { color: tokens.primary }]}>疫苗计划（2026 版）</Text>
+        <Text style={[styles.linkText, { color: tokens.primaryText }]}>疫苗计划（2026 版）</Text>
       </Pressable>
     </View>
   );

@@ -50,7 +50,7 @@ export function OngoingBar() {
       <Text numberOfLines={1} style={[styles.name, { color: tokens.textPrimary }]}>
         {type === null ? '记录' : type.name} · 进行中
       </Text>
-      <Text testID="ongoing-elapsed" style={[styles.elapsed, { color: tokens.primary }]}>
+      <Text testID="ongoing-elapsed" style={[styles.elapsed, { color: tokens.primaryText }]}>
         {elapsed}
       </Text>
       <Pressable

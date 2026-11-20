@@ -73,7 +73,7 @@ export default function RootLayout() {
       <View
         testID="root-error"
         style={[styles.center, { backgroundColor: tokens.bg }]}>
-        <Text style={[styles.errorTitle, { color: tokens.primary }]}>数据库初始化失败</Text>
+        <Text style={[styles.errorTitle, { color: tokens.danger }]}>数据库初始化失败</Text>
         <Text testID="db-error" style={[styles.errorText, { color: tokens.textSecondary }]}>
           {dbPhase.message}
         </Text>

@@ -6,6 +6,15 @@
  * pointOutOfRange 统一按 ≥ 4.5 守卫（见 ChartTokens 注释）。**不要凭美观直觉
  * 修改任何色值**；需要调整时必须重新算对比度。
  *
+ * ⚠️ 三种角色不可混用：
+ *  - primary = **填充 / 图形**（按钮底、选中描边、图表线），只按图形 ≥ 3.0 守卫，
+ *    **不得用于小字**（对 sunken 等底色不足 4.5）；
+ *  - primaryText = **可读强调文字**（链接 / 返回键 / 选中态文字），对 bg / surface /
+ *    sunken ≥ 4.5（tests/contrast.test.ts 守卫）；
+ *  - danger = **危险语义**（错误 / 删除 / 逾期），对 bg / surface / sunken ≥ 4.5，
+ *    与品牌色一对一，不复用 primary。
+ * 页面里 `color:` 一律禁止用 tokens.primary（tests/themeRoles.test.ts 机器守卫）。
+ *
  * light / dark 两套 token 的 key 完全一致，只有值不同；用 getTokens(colorScheme) 取表。
  */
 
@@ -43,6 +52,11 @@ export interface ThemeTokens {
   textSecondary: string;
   textMuted: string;
   primary: string;
+  /** 可读强调文字（链接 / 按钮文字 / 选中态）：对 bg / surface / sunken ≥ 4.5。
+   *  ⚠️ primary 只用于填充与图形（≥3.0），**不得**用于小字——文字一律用本 token。 */
+  primaryText: string;
+  /** 危险 / 错误 / 删除 / 逾期：对 bg / surface / sunken ≥ 4.5（语义色一对一，不复用品牌色） */
+  danger: string;
   onPrimary: string;
   group: {
     feeding: GroupTokens;
@@ -77,6 +91,8 @@ export const lightTokens: ThemeTokens = {
   textSecondary: '#5C6470',
   textMuted: '#656D77',
   primary: '#C33F58',
+  primaryText: '#B0364C',
+  danger: '#B3261E',
   onPrimary: '#FFFFFF',
   group: {
     feeding: { tint: '#F5EFE8', deep: '#9B5E1D' },
@@ -115,6 +131,8 @@ export const darkTokens: ThemeTokens = {
   textSecondary: '#A9B0BA',
   textMuted: '#8A919C',
   primary: '#C33F58',
+  primaryText: '#E8899B',
+  danger: '#D07874',
   onPrimary: '#FFFFFF',
   group: {
     feeding: { tint: '#342B23', deep: '#B78B5C' },

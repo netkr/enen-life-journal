@@ -213,8 +213,8 @@ export default function DataScreen() {
   return (
     <View testID="data-screen" style={[styles.container, { backgroundColor: tokens.bg }]}>
       <View style={styles.topBar}>
-        <Pressable testID="data-back" onPress={goBack} hitSlop={8}>
-          <Text style={[styles.backText, { color: tokens.primary }]}>‹ 返回</Text>
+        <Pressable testID="data-back" onPress={goBack} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}>
+          <Text style={[styles.backText, { color: tokens.primaryText }]}>‹ 返回</Text>
         </Pressable>
         <Text style={[styles.title, { color: tokens.textPrimary }]}>数据</Text>
         {/* 与返回按钮等宽的占位，让标题居中 */}
@@ -226,7 +226,7 @@ export default function DataScreen() {
           <View
             testID="backup-reminder"
             style={[styles.reminder, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-            <Text style={[styles.reminderText, { color: tokens.primary }]}>
+            <Text style={[styles.reminderText, { color: tokens.primaryText }]}>
               已超过 7 天未备份，建议先导出一份完整备份
             </Text>
           </View>
@@ -276,7 +276,7 @@ export default function DataScreen() {
             <Text style={[styles.buttonText, { color: tokens.onPrimary }]}>从备份文件导入（JSON）</Text>
           </Pressable>
           {importErrors !== null && (
-            <Text testID="import-error" style={[styles.errorText, { color: tokens.primary }]}>
+            <Text testID="import-error" style={[styles.errorText, { color: tokens.danger }]}>
               {importErrors.slice(0, MAX_SHOWN_IMPORT_ERRORS).join('\n') +
                 (importErrors.length > MAX_SHOWN_IMPORT_ERRORS
                   ? `\n……共 ${importErrors.length} 条校验错误，其余未逐条列出`
@@ -291,7 +291,7 @@ export default function DataScreen() {
         </View>
 
         {pageError !== null && (
-          <Text testID="data-error" style={[styles.errorText, { color: tokens.primary }]}>
+          <Text testID="data-error" style={[styles.errorText, { color: tokens.danger }]}>
             {`操作失败：${pageError}`}
           </Text>
         )}
