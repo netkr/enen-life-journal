@@ -16,6 +16,7 @@ import {
   insertRecord,
   listActivityTypes,
   listGrowthMeasurements,
+  listOverviewRecords,
   listRecordsBetween,
   listVaccineRecords,
   restoreRecord,
@@ -27,6 +28,7 @@ import {
   type NewRecordInput,
   type TypeSummary,
 } from '../db/queries.ts';
+import { computeOverview, localDayRange, type OverviewResult } from '../logic/overview.ts';
 import type { ActivityTypeRow, RecordRow } from '../db/types.ts';
 
 /** 设置项（M5a）：持久化在 settings 表，store 启动时加载到内存 */
@@ -80,6 +82,8 @@ export interface AppState {
   summaries: TypeSummary[];
   /** 进行中记录（ended_at 为空的未软删记录），没有则 null */
   ongoing: RecordRow | null;
+  /** 今日概览（首页三栏卡）：奶量 / 睡眠 / 换尿布，口径见 src/logic/overview.ts */
+  overview: OverviewResult;
   /** init / refresh 失败时的错误信息 */
   error: string | null;
   /** 启动时调用：加载档案 + 首页类型 + 汇总 + 进行中 */
@@ -156,15 +160,23 @@ function newRecordId(): string {
 }
 
 /** 从库读取首页所需的一屏数据（同步查询） */
-function loadFromDb(): Pick<AppState, 'baby' | 'homeTypes' | 'summaries' | 'ongoing'> {
+function loadFromDb(): Pick<
+  AppState,
+  'baby' | 'homeTypes' | 'summaries' | 'ongoing' | 'overview'
+> {
   const db = getDb();
   const baby = getBabyProfile(db);
   const homeTypes = listActivityTypes(db, { homeOnly: true, enabledOnly: true });
+  const nowMs = Date.now();
+  // 与 getTypeSummaries 同一「今天」口径：本地自然日 [今天零点, 明天零点)
+  const offsetMinutes = -new Date(nowMs).getTimezoneOffset();
+  const { fromMs, toMs } = localDayRange(nowMs, offsetMinutes);
   return {
     baby,
     homeTypes,
-    summaries: getTypeSummaries(db, homeTypes, Date.now()),
+    summaries: getTypeSummaries(db, homeTypes, nowMs),
     ongoing: getOngoingRecord(db),
+    overview: computeOverview(listOverviewRecords(db, fromMs, toMs), nowMs, offsetMinutes),
   };
 }
 
@@ -174,6 +186,7 @@ export const useAppStore = create<AppState>()((set) => ({
   homeTypes: [],
   summaries: [],
   ongoing: null,
+  overview: { milkMl: 0, sleepMs: 0, diaperCount: 0 },
   timelineTypes: [],
   timelineDays: [],
   undoId: null,

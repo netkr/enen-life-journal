@@ -1,14 +1,15 @@
 /**
- * 首页（M2b-2）：宝宝头区 + 进行中计时条 + 活动卡片流。
+ * 首页（M2b-2；2026-11-22 首页改版：分组 + 活动名称 + 今日概览 + 入口网格）。
  *
- * - 头区：hero 渐变（expo-linear-gradient）+ 头像占位（MaterialCommunityIcons
- *   baby-face-outline，圆形半透明白底）+ 昵称 + 精确年龄（ageTextFor，比较日=今天）。
- *   未填档案时头区显示「点击设置宝宝档案」，点击跳档案页（整个头区都可点击，
- *   填过档案后点击即编辑）。
- * - 进行中计时条：仅有进行中记录时出现（OngoingBar，时长每秒实时刷新）。
- * - 活动卡片流：listActivityTypes({ homeOnly: true }) 的每个类型一张卡
- *   （ActivityCard：上次距今 + 今天/近24小时两个口径 + 快捷录入 + 一键计时）。
- * - 卡片流下方为功能入口链接：搜索（PRD §4.8）/ 全部活动 / 生长曲线 / 全部记录。
+ * 自上而下：
+ * 1. 头区：hero 渐变（expo-linear-gradient）+ 头像占位（56dp 不变）+ 昵称 + 精确年龄
+ *    （ageTextFor，比较日=今天）。未填档案时显示「点击设置宝宝档案」，点击跳档案页。
+ * 2. 进行中计时条：仅有进行中记录时出现（OngoingBar，时长每秒实时刷新）。
+ * 3. 今日概览卡（TodayOverview）：奶量 / 睡眠 / 换尿布，口径见 src/logic/overview.ts。
+ * 4. 活动卡片流：按 group_key 分组（组顺序 = 组内最小 sort_order），每组上方一个
+ *    13px 小标题；组内每个类型一张 ActivityCard（名称 + 上次 + 今天/近24小时 +
+ *    快捷录入 + 一键计时）。12 张卡的 testID 全部保持不变。
+ * 5. 底部入口：2 列小方块网格（搜索 / 全部活动 / 生长曲线 / 疫苗计划 / 全部记录）。
  */
 
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -19,10 +20,26 @@ import { ScrollView, StyleSheet, Text, Pressable, View } from 'react-native';
 
 import { ActivityCard } from '../../src/components/ActivityCard.tsx';
 import { OngoingBar } from '../../src/components/OngoingBar.tsx';
+import { TodayOverview } from '../../src/components/TodayOverview.tsx';
 import { ageTextFor } from '../../src/logic/age.ts';
+import { groupHomeTypes } from '../../src/logic/groups.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { fontSize, fontWeight, radius, spacing } from '../../src/theme/tokens.ts';
 import { useTokens } from '../../src/theme/useTokens.ts';
+
+/** 底部入口（PRD §4.3 第二排 V1 保留项 + §4.8 搜索）；testID 保持不变 */
+const ENTRIES: ReadonlyArray<{
+  testID: string;
+  label: string;
+  icon: 'magnify' | 'view-grid-outline' | 'chart-line' | 'needle' | 'timeline-text-outline';
+  route: string;
+}> = [
+  { testID: 'search-entry', label: '搜索', icon: 'magnify', route: '/search' },
+  { testID: 'home-all-activities-link', label: '全部活动', icon: 'view-grid-outline', route: '/all-activities' },
+  { testID: 'home-growth-link', label: '生长曲线', icon: 'chart-line', route: '/growth' },
+  { testID: 'home-vaccines-link', label: '疫苗计划', icon: 'needle', route: '/vaccines' },
+  { testID: 'home-timeline-link', label: '全部记录', icon: 'timeline-text-outline', route: '/timeline' },
+];
 
 /** 本地时区的今天，格式 YYYY-MM-DD（ageTextFor 的比较日） */
 function todayLocal(): string {
@@ -39,6 +56,8 @@ export default function HomeScreen() {
   const summaries = useAppStore((s) => s.summaries);
 
   const summaryById = useMemo(() => new Map(summaries.map((s) => [s.typeId, s])), [summaries]);
+  // 按分组呈现：组顺序 = 组内最小 sort_order（纯逻辑 + 单测 tests/groups.test.ts）
+  const groups = useMemo(() => groupHomeTypes(homeTypes), [homeTypes]);
 
   // 生日在保存时已校验过；防御性捕获避免脏数据导致白屏（显示为无年龄行）
   let ageText: string | null = null;
@@ -94,49 +113,37 @@ export default function HomeScreen() {
         <Text style={[styles.error, { color: tokens.danger }]}>数据加载失败：{storeError}</Text>
       )}
 
-      {/* 进行中计时条：仅有进行中记录时渲染，位置在头区下方、卡片流上方 */}
+      {/* 进行中计时条：仅有进行中记录时渲染，位置在头区下方、概览卡上方 */}
       <OngoingBar />
 
-      <View style={styles.cards}>
-        {homeTypes.map((t) => (
-          <ActivityCard key={t.id} type={t} summary={summaryById.get(t.id) ?? null} />
+      {/* 今日概览：奶量 / 睡眠 / 换尿布（PRD §4.3） */}
+      <TodayOverview />
+
+      {/* 活动卡片流：按分组，每组上方一个小标题 */}
+      {groups.map((g) => (
+        <View key={g.groupKey} style={styles.group}>
+          <Text style={[styles.groupTitle, { color: tokens.textSecondary }]}>{g.label}</Text>
+          <View style={styles.cards}>
+            {g.types.map((t) => (
+              <ActivityCard key={t.id} type={t} summary={summaryById.get(t.id) ?? null} />
+            ))}
+          </View>
+        </View>
+      ))}
+
+      {/* 底部入口：2 列小方块网格（图标 + 文字），每块 ≥56dp 高 */}
+      <View style={styles.entryGrid}>
+        {ENTRIES.map((e) => (
+          <Pressable
+            key={e.testID}
+            testID={e.testID}
+            onPress={() => router.push(e.route)}
+            style={[styles.entryTile, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+            <MaterialCommunityIcons name={e.icon} size={22} color={tokens.primaryText} />
+            <Text style={[styles.entryText, { color: tokens.textPrimary }]}>{e.label}</Text>
+          </Pressable>
         ))}
       </View>
-
-      {/* 搜索（PRD §4.8，第二排 V1 保留项）：关键词 + 日期范围 */}
-      <Pressable
-        testID="search-entry"
-        onPress={() => router.push('/search')}
-        style={[styles.timelineLink, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-        <Text style={[styles.timelineLinkText, { color: tokens.primaryText }]}>搜索 ›</Text>
-      </Pressable>
-
-      {/* 全部记录（M2c）与全部活动（M3a）入口：各有落地页才加；
-          身高/体重/头围等非首页活动的唯一录入入口在「全部活动」 */}
-      <Pressable
-        testID="home-all-activities-link"
-        onPress={() => router.push('/all-activities')}
-        style={[styles.timelineLink, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-        <Text style={[styles.timelineLinkText, { color: tokens.primaryText }]}>全部活动 ›</Text>
-      </Pressable>
-      <Pressable
-        testID="home-growth-link"
-        onPress={() => router.push('/growth')}
-        style={[styles.timelineLink, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-        <Text style={[styles.timelineLinkText, { color: tokens.primaryText }]}>生长曲线 ›</Text>
-      </Pressable>
-      <Pressable
-        testID="home-vaccines-link"
-        onPress={() => router.push('/vaccines')}
-        style={[styles.timelineLink, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-        <Text style={[styles.timelineLinkText, { color: tokens.primaryText }]}>疫苗计划 ›</Text>
-      </Pressable>
-      <Pressable
-        testID="home-timeline-link"
-        onPress={() => router.push('/timeline')}
-        style={[styles.timelineLink, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-        <Text style={[styles.timelineLinkText, { color: tokens.primaryText }]}>全部记录 ›</Text>
-      </Pressable>
     </ScrollView>
   );
 }
@@ -182,20 +189,39 @@ const styles = StyleSheet.create({
     fontSize: fontSize.md,
     padding: spacing.lg,
   },
-  cards: {
+  group: {
     marginTop: spacing.lg,
+  },
+  groupTitle: {
+    fontSize: fontSize.sm,
+    fontWeight: fontWeight.semibold,
+    paddingHorizontal: spacing.lg,
+    marginBottom: spacing.sm,
+  },
+  cards: {
     paddingHorizontal: spacing.lg,
     gap: spacing.sm,
   },
-  timelineLink: {
+  entryGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
     marginTop: spacing.lg,
-    marginHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
+  },
+  entryTile: {
+    // 2 列：(容器宽 - 列间距) / 2；用百分比避免固定屏宽假设
+    width: '48.5%',
+    minHeight: 56,
+    flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: radius.md,
+    justifyContent: 'center',
+    gap: spacing.xs,
+    paddingVertical: spacing.md,
+    borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  timelineLinkText: {
+  entryText: {
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },

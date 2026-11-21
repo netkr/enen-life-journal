@@ -781,9 +781,25 @@ echo "      status-bar top inset: ${status_inset}px (scroll-back drags start bel
 # both tap targets are visible again. Start on the top-most visible card and end
 # on the bottom-most one (a downward drag scrolls the list back up); the loop is
 # bounded and every coordinate stays dump-parsed.
+# 2026-11-22 首页改版：卡片变高（名称 + 两行副信息）且加了分组小标题，一次下滑
+# 可能停在卡片流中段——此时 hero 在视口上方、被 removeClippedSubviews 裁出 dump，
+# 而 [10] 要用 hero 底边做像素 diff 的下界（hero 缺失会让脚本在 read 处静默退出）。
+# 因此把「hero 完整回到视口顶部」并入同一个回滚条件：只改定位，不弱化任何断言。
+# 注意不能只判「hero 在 dump 里」：hero 只剩几像素露出时进行中计时条会被挤进
+# 状态栏手势区（y < status inset），[10] 的 stop 点击会被系统吞掉（2026-11-22
+# SMOKE_NIGHT 实测 hero bottom 仅 9px → ongoing-stop 点 (994,116) 无效）。
+hero_at_top() {
+  local node bounds y1
+  node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep 'resource-id="home-hero"' | head -1)"
+  if [ -z "$node" ]; then return 1; fi
+  bounds="$(sed -E -n 's/.*bounds="\[(-?[0-9]+),(-?[0-9]+)\]\[(-?[0-9]+),(-?[0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$node")"
+  if [ -z "$bounds" ]; then return 1; fi
+  read -r _hx1 y1 _hx2 _hy2 <<<"$bounds"
+  [ "$y1" -ge 0 ]
+}
 back_done=0
-for attempt in 1 2 3; do
-  if has_testid card-formula-add && has_testid card-sleep-start; then
+for attempt in 1 2 3 4 5; do
+  if has_testid card-formula-add && has_testid card-sleep-start && hero_at_top; then
     back_done=1
     break
   fi
@@ -819,11 +835,11 @@ for attempt in 1 2 3; do
   if ! fresh_dump; then exit 1; fi
 done
 if [ "$back_done" -ne 1 ]; then
-  echo "FAIL: card-formula-add / card-sleep-start not visible after 3 scroll-back attempts" >&2
+  echo "FAIL: card-formula-add / card-sleep-start / home-hero at top not reached after 5 scroll-back attempts" >&2
   dump_fail_summary "$ui_xml"
   exit 1
 fi
-echo "      back at top; card-formula-add / card-sleep-start visible: OK"
+echo "      back at top (home-hero fully visible); card-formula-add / card-sleep-start visible: OK"
 
 # --- [9/13] quick record: formula +100 ml via the modal ---
 echo "[9/13] quick record: formula 100 ml via modal ..."
@@ -2770,8 +2786,10 @@ if ! assert_testid_text "$ui_xml" vaccines-disclaimer 仅供参考; then
   exit 1
 fi
 # source 行紧贴 disclaimer 下方：disclaimer 压屏幕底缘时 source 可能被
-# removeClippedSubviews 裁剪出 dump（2026-11-20 run5 实测）——state-aware
-# 等待重 dump（与上方 dose-row 同款先例），断言本身不弱化。
+# removeClippedSubviews 裁剪出 dump（2026-11-20 run5、2026-11-22 run3 实测）——
+# 先按 dump 解析的坐标滚动到 source 完整可见（只改定位方式），再断言存在；
+# 断言本身（exists）不弱化，随后仍保留 state-aware 重 dump 兜底。
+scroll_until_visible vaccines-source 6 >/dev/null || { dump_fail_summary "$ui_xml"; exit 1; }
 for attempt in 1 2 3; do
   if assert_testid_exists "$ui_xml" vaccines-source; then
     break

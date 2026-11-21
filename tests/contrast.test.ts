@@ -10,7 +10,7 @@ import { type ThemeTokens, darkTokens, lightTokens } from '../src/theme/tokens.t
  * 色值全部从 src/theme/tokens.ts **读取**（不抄数字进测试）：任何人改动色板，
  * 这个测试都会用 WCAG 2.x 公式重算并拦截不达标的组合。
  *
- * 覆盖的配对（light / dark 各一套，共 90 对）：
+ * 覆盖的配对（light / dark 各一套，共 118 对）：
  *  - textPrimary / textSecondary / textMuted 压在 bg / surface / sunken 上 ≥ 4.5（正文）
  *  - onPrimary 压在 primary 上 ≥ 4.5（按钮文字）
  *  - primaryText / danger 压在 bg / surface / sunken 上 ≥ 4.5（可读强调文字 / 危险语义：
@@ -19,6 +19,9 @@ import { type ThemeTokens, darkTokens, lightTokens } from '../src/theme/tokens.t
  *  - light：每个分组 deep 压在对应 tint 上、以及压在 bg 上 ≥ 4.5
  *    dark：每个分组 deep 压在对应 tint 上、以及压在 surface 上 ≥ 4.5
  *    （dark 的 deep 即深色下的分组 glyph：图标 / 强调文字）
+ *  - textPrimary / primaryText 压在 7 个分组 tint 上 ≥ 4.5（7 × 2 对）
+ *    （2026-11-22 首页改版：分组小标题用 textPrimary、入口图标用 primaryText，
+ *    两者都可能落在分组色浅底上——例如「今日概览」的分类色小圆图标）
  *  - 头区 hero.textPrimary / hero.textSecondary 压在渐变两端与中点 ≥ 4.5
  *    （中点 = LinearGradient 的 sRGB 逐通道插值中点）
  *  - primary 压在 bg / surface 上 ≥ 3.0（图形 / 大字对比，WCAG 1.4.11）
@@ -72,7 +75,7 @@ const TEXT_RATIO = 4.5;
 const GRAPHIC_RATIO = 3.0;
 const EPSILON = 1e-9;
 
-test('对比度回归守卫：tokens 全部 90 对配对达到 WCAG 要求', () => {
+test('对比度回归守卫：tokens 全部 118 对配对达到 WCAG 要求', () => {
   const failures: string[] = [];
   let checked = 0;
 
@@ -99,6 +102,13 @@ test('对比度回归守卫：tokens 全部 90 对配对达到 WCAG 要求', () 
     for (const key of Object.keys(t.group) as Array<keyof ThemeTokens['group']>) {
       check(scheme, `group.${key}.deep`, t.group[key].deep, `group.${key}.tint`, t.group[key].tint, TEXT_RATIO);
       check(scheme, `group.${key}.deep`, t.group[key].deep, groupSecondBase, t[groupSecondBase], TEXT_RATIO);
+    }
+    // 通用文字压在 7 个分组 tint 上（7 × 2 对）：分组小标题用 textPrimary，
+    // 入口图标 / 分类色小图标用 primaryText，两者都可能落在分组浅底上
+    for (const key of Object.keys(t.group) as Array<keyof ThemeTokens['group']>) {
+      for (const textKey of ['textPrimary', 'primaryText'] as const) {
+        check(scheme, textKey, t[textKey], `group.${key}.tint`, t.group[key].tint, TEXT_RATIO);
+      }
     }
     // 头区文字压在渐变两端与中点（2 × 3 对）
     const mid = gradientMidpoint(t.hero.gradStart, t.hero.gradEnd);
@@ -128,10 +138,10 @@ test('对比度回归守卫：tokens 全部 90 对配对达到 WCAG 要求', () 
   checkScheme('light', lightTokens, 'bg');
   checkScheme('dark', darkTokens, 'surface');
 
-  // 两个 scheme 各 45 对 = 90 对；若 tokens.ts 新增/删减分组键，配对数会变化，
+  // 两个 scheme 各 59 对 = 118 对；若 tokens.ts 新增/删减分组键，配对数会变化，
   // 这里断言计数防止「漏检」静默发生（新增键自动被上面的循环覆盖，但计数锚点
   // 保证有人改结构时必须回来看这份清单）。
-  assert.equal(checked, 90, `配对数应为 90（两套各 45），实际 ${checked}`);
+  assert.equal(checked, 118, `配对数应为 118（两套各 59），实际 ${checked}`);
   assert.equal(
     failures.length,
     0,

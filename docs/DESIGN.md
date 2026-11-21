@@ -2,11 +2,12 @@
 
 > 本文按 `frontend-aesthetics` 技能第 4 步输出（token 提案表 + 验收清单），内容与代码一致、可复核。
 > 权威实现：`src/theme/tokens.ts`；对比度守卫：`tests/contrast.test.ts`；色彩角色守卫：`tests/themeRoles.test.ts`。
-> 最后核对：2026-11-20（提交「色彩角色分层」）。
+> 最后核对：2026-11-22（提交「前端改版第一轮：柔和马卡龙配色 + 首页分组/名称/今日概览」）。
 
 ## 1. 风格定位
 
-**1 主风格：暖色极简**——低饱和暖粉橙（primary #C33F58 及 hero 渐变）+ 中性灰阶（bg/surface/sunken/border 四级）+ 发丝边框（`StyleSheet.hairlineWidth`）。
+**1 主风格：暖色极简**——低饱和暖粉橙（primary #C33F58 及 hero 渐变）+ 暖中性色阶（bg/surface/sunken/border 四级）+ 发丝边框（`StyleSheet.hairlineWidth`）。结构与层级靠留白与字号阶梯，不靠装饰。
+**1 辅助风格：柔和马卡龙**——只体现在**配色、圆角、图标、空状态**：分组色是低饱和马卡龙 tint（`group.*.tint`）配同色相深色 glyph（`group.*.deep`），圆角统一 `radius.xl`（20）。**不**使用插画 / 贴纸 / 渐变按钮 / 阴影 / 霓虹 / 动效。
 **1 辅助风格：Material 3 状态模型**——填充（primary）/ 描边（border / primary）/ 文字（primaryText / danger / onPrimary）三态分离，只影响组件状态表达，不改整体观感。
 
 排除项及理由（门禁：医疗健康记录 + 高频录入）：
@@ -17,27 +18,30 @@
 
 ## 2. 色彩角色表
 
-权威实现 `src/theme/tokens.ts`（light/dark 同 key 异值），守卫 `tests/contrast.test.ts`（90 对配对）。
+权威实现 `src/theme/tokens.ts`（light/dark 同 key 异值），守卫 `tests/contrast.test.ts`（118 对配对）。
 
 | token | light | dark | 角色 | 使用限制 | 对比度阈值 | 实测（浅/深） |
 |---|---|---|---|---|---|---|
-| `bg` | #F6F6F8 | #121316 | 页面底色 | 不做大面积纯黑/纯白 | — | — |
-| `surface` | #FFFFFF | #1E2024 | 卡片 / 输入框底 | 长篇正文不用纯白（浅色 surface 即近白，深色为阶梯面） | — | — |
-| `sunken` | #EFEFF2 | #17181B | 凹陷区 / 次级底 | 只作底，不做文字色 | — | — |
-| `border` | #E2E3E7 | #2C2E33 | 发丝边框 | 1px 发丝线，低对比 | ≥3.0（图形） | — |
-| `textPrimary` | #1F2328 | #ECEDEF | 正文 / 行标题 | 正文一律用它 | ≥4.5 | on bg 14.6；on surface 13.9 |
-| `textSecondary` | #5C6470 | #A9B0BA | 次级说明 | 辅助信息 | ≥4.5 | on bg 5.5；on surface 7.5 |
-| `textMuted` | #656D77 | #8A919C | 弱化注脚 | 仅 ≥12px 注脚 | ≥4.5 | on bg 4.9；on surface 5.1 |
+| `bg` | #FFF8F5 | #171314 | 页面底色 | 不做大面积纯黑/纯白 | — | — |
+| `surface` | #FFFFFF | #221D1E | 卡片 / 输入框底 | 长篇正文不用纯白（浅色 surface 即近白，深色为阶梯面） | — | — |
+| `sunken` | #FBEEEA | #1C1718 | 凹陷区 / 次级底 | 只作底，不做文字色 | — | — |
+| `border` | #EBD9D4 | #3A3033 | 发丝边框 | 1px 发丝线，低对比 | 装饰线，不承载信息，不设对比度门槛 | — |
+| `textPrimary` | #3B2F2F | #F2E9E7 | 正文 / 行标题 | 正文一律用它 | ≥4.5 | on bg 12.24 / 15.43；on surface 12.85 / 13.93 |
+| `textSecondary` | #6B5A58 | #B8AAA7 | 次级说明 | 辅助信息 | ≥4.5 | on bg 6.19 / 8.20；on surface 6.50 / 7.40 |
+| `textMuted` | #7A6966 | #9C8E8B | 弱化注脚 | 仅 ≥12px 注脚 | ≥4.5 | on bg 4.95 / 5.84；on surface 5.20 / 5.27 |
 | `primary` | #C33F58 | #C33F58 | **填充 / 图形**：按钮底、选中描边、图表 P50 线 | ⚠️ 只按图形守卫（对 sunken 不足 4.5）；`color:` 一律禁用（themeRoles 守卫） | ≥3.0（图形） | onPrimary 白字 5.03 / 5.03 |
-| `primaryText` | #B0364C | #E8899B | **可读强调文字**：链接、返回键、选中胶囊文字、计时数字 | 品牌色相的「文字版」；文字一律用它，不用 primary | ≥4.5 | bg 5.59 / 7.50；surface 6.04 / 6.59；sunken 5.26 / 7.17 |
-| `danger` | #B3261E | #D07874 | **危险语义**：错误文案、删除、逾期徽标 | 语义色一对一，不复用品牌色 | ≥4.5 | bg 6.06 / 5.86；surface 6.54 / 5.14；sunken 5.70 / 5.60 |
+| `primaryText` | #B0364C | #E8899B | **可读强调文字**：链接、返回键、选中胶囊文字、计时数字 | 品牌色相的「文字版」；文字一律用它，不用 primary | ≥4.5 | bg 5.75 / 7.44；surface 6.04 / 6.72；sunken 5.32 / 7.16 |
+| `danger` | #B3261E | #D07874 | **危险语义**：错误文案、删除、逾期徽标 | 语义色一对一，不复用品牌色 | ≥4.5 | bg 6.22 / 5.81；surface 6.54 / 5.24；sunken 5.76 / 5.59 |
 | `onPrimary` | #FFFFFF | #FFFFFF | primary 填充上的文字 | 只压在 primary 填充上 | ≥4.5 | 5.03 / 5.03 |
-| `group.*` | — | — | 8 个记录分组 tint（卡片底）+ deep（图标 / 强调文字） | deep 只压在自家 tint 与第二底色上 | deep ≥4.5 | 见 contrast.test.ts 逐对 |
+| `group.*` | — | — | 7 个记录分组 tint（卡片底 / 图标圆底）+ deep（图标 / 强调文字） | deep 只压在自家 tint 与第二底色上；通用文字（textPrimary / primaryText）也压在 tint 上 | deep ≥4.5；textPrimary / primaryText 压 tint ≥4.5 | 见 contrast.test.ts 逐对 |
 | `hero.*` | — | — | 首页头区渐变两端 + 两级文字 | 文字压渐变两端与中点 | ≥4.5 | 见 contrast.test.ts 逐对 |
 | `chart.*` | — | — | 生长曲线 5 参考线 / 测量点 / 越界点 | lines 兼作线尾 P* 标签文字，故按 4.5；point 是焦点也按 4.5 | ≥4.5 | 见 contrast.test.ts 逐对 |
 
 > 注：textPrimary/textSecondary/textMuted 与 onPrimary 的实测值摘自 tests/contrast.test.ts 的公式（同 WCAG 2.x 复算），
 > group/hero/chart 逐对数值由守卫全量断言，此处不逐项抄数（避免两处数字漂移）。
+>
+> `border` 行的修正（2026-11-22）：原文写「≥3.0（图形）」，实测仅约 1.3——它是**装饰发丝线**，
+> 不承载信息（卡片边界由底色差与留白共同表达），因此不设对比度门槛；门槛只对承载语义的图形 / 文字生效。
 
 **三种角色不可混用**：`primary` = 填充/图形；`primaryText` = 文字；`danger` = 危险语义。
 根因记录：contrast.test.ts 原本只按「图形 3.0」守卫 primary，而全站 32 处把它当小字用（记录按钮 4.39 浅/3.53 深、逾期徽标 3.24 深、返回键 3.69 深，均 <4.5），2026-11-20 按「语义替换」修复：链接→primaryText，错误/删除/逾期→danger，填充与描边、GrowthChart stroke 不动。
@@ -62,10 +66,12 @@
 ## 4. 间距 / 圆角 / 热区
 
 - 间距阶梯 `spacing`：xs 4 / sm 8 / md 12 / lg 16 / xl 20 / xxl 24 / xxxl 32。
-- 圆角阶梯 `radius`：sm 8 / md 12 / lg 16 / xl 20 / pill 999。
+- 圆角阶梯 `radius`：sm 8 / md 12 / lg 16 / xl 20 / pill 999。首页卡片 / 概览卡 / 入口块统一用 `xl`（20）。
 - **触控热区：最小 44×44；Android 推荐 48×48。**
   - 疫苗页「记录」按钮：实测曾为 38×21dp，现为 `minWidth: 64` + `minHeight: 48` 的幽灵按钮（surface 底 + 发丝描边 + textPrimary 文字），≥48dp。
   - **返回键用 hitSlop 补偿**（9 处）：`hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}`——字高约 19–21dp，上下各扩 14 → 有效触控高度 ≥47dp（≥44）。**hitSlop 是触控扩展，不是视觉尺寸**：不改 `minHeight`，头部高度不变，既有冒烟坐标不受影响。
+  - 首页卡片按钮（`+` / 开始计时）：视觉 40dp + `hitSlop={4}` → 有效 48dp；两按钮视觉间距 12dp（圆心距 52dp > 48dp），触控区不重叠。
+  - 首页底部入口块：`minHeight: 56`，2 列网格。
 - 触控目标与视觉尺寸的关系：热区不足时优先扩 hitSlop（不改布局），仍不足才改视觉尺寸。
 
 ## 5. 动效
@@ -82,20 +88,35 @@
 | B. 渐变文字 / 发光 | **无** | 渐变仅 hero 头区背景（LinearGradient），文字用 hero.text* 纯色 |
 | C. 玻璃拟态 / blur | **无** | 全仓无 blur / translucent 组件（grep 可核） |
 | D. 卡片套卡片 | **无** | 卡片仅一层（surface + hairline 边框），凹陷区用 sunken 而非嵌套卡片 |
-| E. 装饰效果 >3 类 | **≤3 类** | 全站装饰仅：发丝边框、hero 渐变、按压态变底色，共 3 类 |
+| E. 装饰效果 >3 类 | **≤3 类** | 全站装饰仅：发丝边框、hero 渐变、按压态变底色，共 3 类（分组色 tint 属于配色，不是新增装饰；无阴影 / 无贴纸 / 无插画） |
 | F. 字重 / 中性色 / 语义色 | **字重 3 种**（fontWeight regular/semibold/bold）；**中性色 4 级**（bg/surface/sunken/border）；**语义色一对一**（danger 独立色相，不复用品牌色） | tokens.ts |
+
+## 6.1 首页结构（2026-11-22 改版，对应 `app/(tabs)/index.tsx`）
+
+自上而下（PRD §4.3 已同步）：
+
+1. **头区**：hero 渐变（`hero.*`）+ 头像圆 56dp + 昵称 + 精确年龄；整块可点击进档案页。
+2. **进行中计时条**：仅有进行中记录时出现（`OngoingBar`，每秒刷新）。
+3. **今日概览卡**（`TodayOverview`，testID `home-overview`）：三等分，每栏 = 分类色小圆图标 + 大号数字 + 小标签。
+   - 奶量（`overview-milk`）= 今天 `formula` + `breastmilk_bottle` 的 ml 合计（不含 water / pump / 亲喂）；
+   - 睡眠（`overview-sleep`）= 今天 `sleep` 时长合计，按本地自然日裁剪，进行中算到当前时刻，格式「X小时Y分」；
+   - 换尿布（`overview-diaper`）= 今天 `diaper` 条数。
+   - 计算在 `src/logic/overview.ts`（纯函数 + `tests/overview.test.ts`），数据经 store.refresh() 同一路径刷新。
+4. **活动卡片流**：按 `group_key` 分组（组顺序 = 组内最小 `sort_order`，见 `src/logic/groups.ts`），每组上方 13px textSecondary 小标题（喂养 / 睡眠 / 排便 / 补充剂 / 护理 / 健康 / 生长）。卡片 = 分组色圆底图标（44dp / 图标 24px）+ 活动名称（16px semibold）+ 上次距今 + 今天 · 最近24小时；没有记录时副行为「还没有记录，点 + 开始」（textMuted），图标圆底降透明度。
+5. **底部入口**：2 列小方块网格（搜索 / 全部活动 / 生长曲线 / 疫苗计划 / 全部记录），图标用 primaryText、文字用 textPrimary，每块 ≥56dp。
 
 ## 7. 本次不做
 
 - 不换品牌色（primary #C33F58 与色相不动），不加新色相（danger 是语义色，非品牌调整）。
 - 不引入 UI 组件库（RN 原生组件 + 现有 token 体系够用）。
-- 不做全站布局重排（只按语义替换文字色 + 疫苗页热区/字号 + 返回键 hitSlop）。
-- 不做动效（现状无自定义动画，维持）。
+- 第一轮（2026-11-22）只改全站配色 + 首页结构；**其他页面的结构第二轮再处理**（本轮只随 token 自动换色）。
+- 不做动效（现状无自定义动画，维持）；不加插画 / 贴纸 / 渐变按钮 / 阴影 / 霓虹。
 
 ## 8. 验收清单（可复核）
 
-1. 正文对比度 ≥4.5:1 —— `npm test`（contrast.test.ts 90 对）。
+1. 正文对比度 ≥4.5:1 —— `npm test`（contrast.test.ts 118 对）。
 2. `color: tokens.primary` 在 app/ 与 src/ 为 0 命中 —— `npm test`（themeRoles.test.ts，含 >20 文件防空转与负例验证）。
-3. 触控目标 ≥44×44 —— 疫苗「记录」按钮 minHeight 48；返回键 hitSlop 有效高度 ≥47（布局高度不变）。
-4. 正文 16px —— 疫苗行标题 fontSize.lg=16。
-5. 浅色 / 深色双主题 —— contrast.test.ts 对两套 scheme 各 45 对全量断言。
+3. 触控目标 ≥44×44 —— 疫苗「记录」按钮 minHeight 48；返回键 hitSlop 有效高度 ≥47（布局高度不变）；首页卡片按钮 40 + hitSlop 4 = 48。
+4. 正文 16px —— 疫苗行标题 fontSize.lg=16；首页卡片活动名称 fontSize.lg=16。
+5. 浅色 / 深色双主题 —— contrast.test.ts 对两套 scheme 各 59 对全量断言。
+6. 今日概览口径 —— `npm test`（tests/overview.test.ts：正常合计 / 跨零点裁剪 / 进行中 / 排除 water·pump / 无记录为 0 / 时间倒置负例）。

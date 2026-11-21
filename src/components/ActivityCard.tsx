@@ -1,10 +1,14 @@
 /**
- * 首页活动卡片（M2b-2）。
+ * 首页活动卡片（M2b-2；2026-11-22 首页改版：补活动名称 + 分组色按钮）。
  *
- * 布局（PRD §4.3）：左分组色圆底图标；中间主行「上次距今（关键值）」+
- * 副行「今天 / 最近24小时」两个口径（今天 = 本地自然日；近24小时 = 滑动窗口，
- * 两者必须分开标注）；右侧圆形 + 打开录入弹窗；duration 类型另有开始计时按钮，
- * 已有进行中记录时弹确认（Alert 两选一），绝不静默产生第二条进行中。
+ * 布局（PRD §4.3）：左分组色圆底图标（44dp / 图标 24px）；中间三行：
+ * 1) 活动名称（16px semibold，可用性缺陷修复：原来卡片没有名字，只能靠图标辨认）；
+ * 2) 上次距今 + 关键值（没有记录时「还没有记录，点 + 开始」，用 textMuted 弱化）；
+ * 3) 今天 / 最近24小时两个口径（今天 = 本地自然日；近24小时 = 滑动窗口，
+ *    两者必须分开标注）。
+ * 右侧按钮：duration 类型有开始计时、所有类型有 +，都用分组色浅底（group.tint）
+ * + 分组深色图标（group.deep），不再用实心 primary；视觉 40dp + hitSlop 4 →
+ * 有效 48dp，两按钮间距 12dp 使触控区不重叠。
  *
  * 文案纯函数（formatSince / formatDurationText / lastValueText / statTexts）
  * 抽到 src/logic/format.ts：可用 node:test 直接单测，且受纯度守卫约束。
@@ -33,6 +37,9 @@ import {
   statTexts,
 } from '../logic/format.ts';
 
+/** 没有记录时的副行文案（弱化色，见下方 lastEmpty 样式） */
+export const EMPTY_LAST_TEXT = '还没有记录，点 + 开始';
+
 export function ActivityCard({
   type,
   summary,
@@ -47,11 +54,11 @@ export function ActivityCard({
 
   const nowMs = Date.now();
   const last = summary?.lastRecord ?? null;
+  const isEmpty = last === null;
   const lastValue = lastValueText(type, last);
-  const lastText =
-    last === null
-      ? '暂无记录'
-      : `${formatSince(last.started_at, nowMs)}${lastValue === '' ? '' : `（${lastValue}）`}`;
+  const lastText = isEmpty
+    ? EMPTY_LAST_TEXT
+    : `${formatSince(last.started_at, nowMs)}${lastValue === '' ? '' : `（${lastValue}）`}`;
   const stats = statTexts(type, summary);
 
   const onStartPress = () => {
@@ -73,15 +80,26 @@ export function ActivityCard({
     <View
       testID={`card-${type.id}`}
       style={[styles.card, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-      <View style={[styles.badge, { backgroundColor: group.tint }]}>
-        <MaterialCommunityIcons name={iconNameFor(type.icon_key)} size={18} color={group.deep} />
+      <View
+        style={[
+          styles.badge,
+          { backgroundColor: group.tint },
+          // 没有记录时图标圆底整体降透明度，视觉上弱化（不影响任何文字对比度）
+          isEmpty && styles.badgeEmpty,
+        ]}>
+        <MaterialCommunityIcons name={iconNameFor(type.icon_key)} size={24} color={group.deep} />
       </View>
 
       <View style={styles.middle}>
         <Text
+          numberOfLines={1}
+          style={[styles.name, { color: tokens.textPrimary }]}>
+          {type.name}
+        </Text>
+        <Text
           testID={`card-${type.id}-last`}
           numberOfLines={1}
-          style={[styles.last, { color: tokens.textPrimary }]}>
+          style={[styles.last, { color: isEmpty ? tokens.textMuted : tokens.textSecondary }]}>
           {lastText}
         </Text>
         <View style={styles.statsRow}>
@@ -95,22 +113,26 @@ export function ActivityCard({
         </View>
       </View>
 
-      {type.metric_kind === 'duration' && (
+      <View style={styles.btnRow}>
+        {type.metric_kind === 'duration' && (
+          <Pressable
+            testID={`card-${type.id}-start`}
+            onPress={onStartPress}
+            hitSlop={4}
+            accessibilityLabel={`开始计时：${type.name}`}
+            style={[styles.roundBtn, { backgroundColor: group.tint }]}>
+            <MaterialCommunityIcons name="play" size={20} color={group.deep} />
+          </Pressable>
+        )}
         <Pressable
-          testID={`card-${type.id}-start`}
-          onPress={onStartPress}
-          hitSlop={5}
+          testID={`card-${type.id}-add`}
+          onPress={() => router.push(`/record/${type.id}`)}
+          hitSlop={4}
+          accessibilityLabel={`记录${type.name}`}
           style={[styles.roundBtn, { backgroundColor: group.tint }]}>
-          <MaterialCommunityIcons name="play" size={18} color={group.deep} />
+          <MaterialCommunityIcons name="plus" size={20} color={group.deep} />
         </Pressable>
-      )}
-      <Pressable
-        testID={`card-${type.id}-add`}
-        onPress={() => router.push(`/record/${type.id}`)}
-        hitSlop={5}
-        style={[styles.roundBtn, { backgroundColor: tokens.primary }]}>
-        <MaterialCommunityIcons name="plus" size={20} color={tokens.onPrimary} />
-      </Pressable>
+      </View>
     </View>
   );
 }
@@ -119,30 +141,38 @@ const styles = StyleSheet.create({
   card: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: radius.lg,
+    // 2026-11-22：圆角 lg(16) → xl(20)，配合柔和马卡龙配色
+    borderRadius: radius.xl,
     borderWidth: StyleSheet.hairlineWidth,
-    // 紧凑竖排：依据 PRD §4.2 —— 首页要保持短、高频项一眼可见，避免退化成对标产品那种
-    // 「一半是暂无记录」的长列表。卡片信息按「上次距今 / 今天 / 最近24小时」三档收敛为两行。
+    // 三行信息（名称 / 上次 / 今天·24小时）：依据 PRD §4.2 —— 首页要保持短、
+    // 高频项一眼可见，避免退化成对标产品那种「一半是暂无记录」的长列表。
     paddingVertical: spacing.sm,
     paddingLeft: spacing.md,
     paddingRight: spacing.sm,
     gap: spacing.md,
   },
   badge: {
-    width: 32,
-    height: 32,
+    width: 44,
+    height: 44,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  badgeEmpty: {
+    opacity: 0.55,
+  },
   middle: {
     flex: 1,
-    gap: 1,
+    gap: 2,
+  },
+  name: {
+    fontSize: fontSize.lg,
+    lineHeight: 21,
+    fontWeight: fontWeight.semibold,
   },
   last: {
-    fontSize: fontSize.md,
-    lineHeight: 18,
-    fontWeight: fontWeight.semibold,
+    fontSize: fontSize.sm,
+    lineHeight: 17,
   },
   statsRow: {
     flexDirection: 'row',
@@ -150,18 +180,23 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   stat: {
-    fontSize: fontSize.sm,
+    fontSize: fontSize.xs,
     lineHeight: 15,
   },
   statDot: {
-    fontSize: fontSize.sm,
+    fontSize: fontSize.xs,
     lineHeight: 15,
   },
+  btnRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    // 两按钮间距 12dp：视觉 40 + 12 = 圆心距 52dp > 有效触控 48dp，热区不重叠
+    gap: spacing.md,
+  },
   roundBtn: {
-    // 视觉 34dp + hitSlop 5 → 有效触控区 44dp，满足 PRD §10（触控目标 ≥44dp）；
-    // 两个相邻按钮圆心间距 34 + 12(gap) = 46dp > 44dp，触控区不会重叠。
-    width: 34,
-    height: 34,
+    // 视觉 40dp + hitSlop 4 → 有效触控区 48dp，满足 PRD §10（触控目标 ≥44dp）
+    width: 40,
+    height: 40,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',

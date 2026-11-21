@@ -9,7 +9,7 @@
     "icon": "./assets/icon.png",
     "android": {
       "package": "com.luxn.enenlifejournal",
-      "versionCode": 10,
+      "versionCode": 11,
       "permissions": [],
       "blockedPermissions": [
         "android.permission.INTERNET",

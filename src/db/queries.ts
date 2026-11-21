@@ -16,6 +16,7 @@
  */
 
 import { splitByLocalDay } from '../logic/duration.ts';
+import type { OverviewRecord } from '../logic/overview.ts';
 import { buildSearchWhere, type SearchResultRow } from '../logic/search.ts';
 import type { Db } from './db.ts';
 import type { ActivityTypeRow, RecordRow } from './types.ts';
@@ -368,6 +369,45 @@ export function getTypeSummaries(
     last24hCount: countRecords(db, t.id, from24h, to24h),
     last24hAmount: sumAmount(db, t.id, from24h, to24h),
   }));
+}
+
+/* --------------------------- 今日概览（首页改版） --------------------------- */
+
+/** listOverviewRecords 的原始行（列名与 record 表一致，映射在函数内完成） */
+interface OverviewRow {
+  type_id: string;
+  started_at: number;
+  ended_at: number | null;
+  amount: number | null;
+}
+
+/**
+ * 今日概览口径所需的记录（2026-11-22 首页改版）：奶量两类型（formula /
+ * breastmilk_bottle）、睡眠、换尿布。**不含** water / pump / 亲喂。
+ *
+ * 取的是「与 [fromMs, toMs) 有交集」的记录：即时记录按 started_at 落在当天，
+ * 时长记录（睡眠）按区间与当天相交（跨零点睡眠的昨天那一段也要取到，裁剪由
+ * 纯逻辑 computeOverview 负责）。IN 列表是代码内固定字面量，值参数化。
+ */
+export function listOverviewRecords(db: Db, fromMs: number, toMs: number): OverviewRecord[] {
+  return db
+    .all<OverviewRow>(
+      `SELECT type_id, started_at, ended_at, amount FROM record
+       WHERE is_deleted = 0
+         AND type_id IN ('formula', 'breastmilk_bottle', 'sleep', 'diaper')
+         AND (
+           (started_at >= ? AND started_at < ?)
+           OR (started_at < ? AND (ended_at IS NULL OR ended_at > ?))
+         )
+       ORDER BY started_at ASC`,
+      [fromMs, toMs, fromMs, fromMs],
+    )
+    .map((row) => ({
+      typeId: row.type_id,
+      startedAt: row.started_at,
+      endedAt: row.ended_at,
+      amount: row.amount,
+    }));
 }
 
 /* --------------------------- 生长曲线（M3a） --------------------------- */
