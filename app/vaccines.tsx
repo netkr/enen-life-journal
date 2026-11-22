@@ -15,15 +15,18 @@
  *   文案由 tests/vaccineSchedule.test.ts 守卫，不得改动。
  */
 
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { iconNameFor } from '../src/components/iconMap.ts';
 import {
   buildVaccinePlan,
   describeStatus,
   formatDoseAge,
+  groupDosesByAge,
   type VaccineDoseView,
 } from '../src/logic/vaccineSchedule.ts';
 import { VACCINE_SCHEDULE_META } from '../src/data/vaccine-schedule.ts';
@@ -114,6 +117,21 @@ export default function VaccinesScreen() {
     return tokens.textSecondary;
   };
 
+  // 行左侧 44dp 分类色圆底（2026-11-22 第二轮）：已接种 = care、逾期 = health、
+  // 未到期 = sunken 底 + textMuted 图标（不抢眼，状态差异靠色相与明度区分）
+  const iconColors = (view: VaccineDoseView): { bg: string; fg: string } => {
+    if (view.status === 'done') return { bg: tokens.group.care.tint, fg: tokens.group.care.deep };
+    if (view.status === 'overdue') return { bg: tokens.group.health.tint, fg: tokens.group.health.deep };
+    return { bg: tokens.sunken, fg: tokens.textMuted };
+  };
+
+  // 按月龄分组（组顺序 = 参考日期排序中首次出现的顺序，组内顺序不变）
+  const groups = useMemo(() => groupDosesByAge(plan.doses), [plan.doses]);
+
+  // 已接种占总数的比例（进度条）；总数为 0 时宽度 0
+  const total = plan.counts.done + plan.counts.overdue + plan.counts.upcoming;
+  const doneRatio = total === 0 ? 0 : plan.counts.done / total;
+
   return (
     <View
       testID="vaccines-screen"
@@ -121,9 +139,41 @@ export default function VaccinesScreen() {
       {header}
 
       <ScrollView contentContainerStyle={styles.content}>
-        <Text testID="vaccines-summary" style={[styles.summary, { color: tokens.textPrimary }]}>
-          {`已接种 ${plan.counts.done} · 逾期 ${plan.counts.overdue} · 未到期 ${plan.counts.upcoming}`}
-        </Text>
+        {/* 顶部汇总（2026-11-22 第二轮）：三格大数字 + 细进度条；
+            vaccines-summary 的原文案保留为卡片底部辅助行（冒烟只断言它存在） */}
+        <View
+          testID="vaccines-summary-card"
+          style={[styles.summaryCard, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+          <View style={styles.summaryRow}>
+            <View style={styles.summaryCell}>
+              <Text style={[styles.summaryNumber, { color: tokens.group.care.deep }]}>{plan.counts.done}</Text>
+              <Text style={[styles.summaryLabel, { color: tokens.textSecondary }]}>已接种</Text>
+            </View>
+            <View style={[styles.summaryDivider, { backgroundColor: tokens.border }]} />
+            <View style={styles.summaryCell}>
+              <Text style={[styles.summaryNumber, { color: tokens.danger }]}>{plan.counts.overdue}</Text>
+              <Text style={[styles.summaryLabel, { color: tokens.textSecondary }]}>逾期</Text>
+            </View>
+            <View style={[styles.summaryDivider, { backgroundColor: tokens.border }]} />
+            <View style={styles.summaryCell}>
+              <Text style={[styles.summaryNumber, { color: tokens.textSecondary }]}>{plan.counts.upcoming}</Text>
+              <Text style={[styles.summaryLabel, { color: tokens.textSecondary }]}>未到期</Text>
+            </View>
+          </View>
+          <View
+            testID="vaccines-progress"
+            style={[styles.progressTrack, { backgroundColor: tokens.sunken }]}>
+            <View
+              style={[
+                styles.progressFill,
+                { backgroundColor: tokens.group.care.deep, width: `${Math.round(doneRatio * 100)}%` },
+              ]}
+            />
+          </View>
+          <Text testID="vaccines-summary" style={[styles.summaryAux, { color: tokens.textMuted }]}>
+            {`已接种 ${plan.counts.done} · 逾期 ${plan.counts.overdue} · 未到期 ${plan.counts.upcoming}`}
+          </Text>
+        </View>
 
         {plan.hpvHiddenBecauseGenderUnknown && (
           <View testID="vaccines-need-gender" style={[styles.notice, { borderColor: tokens.border, backgroundColor: tokens.surface }]}>
@@ -133,34 +183,51 @@ export default function VaccinesScreen() {
           </View>
         )}
 
-        {plan.doses.map((view) => (
-          <View
-            key={view.id}
-            testID={`vaccine-row-${view.id}`}
-            style={[styles.row, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-            <View style={styles.rowMain}>
-              <Text style={[styles.rowTitle, { color: tokens.textPrimary }]}>
-                {view.name} · 第{view.doseNumber}剂（{formatDoseAge(view.ageMonths)}）
-              </Text>
-              <Text style={[styles.rowSub, { color: tokens.textSecondary }]}>
-                参考日期 {view.dueDate}
-                {view.status === 'done' && view.doneDate !== null ? ` · 已接种 ${view.doneDate}` : ''}
-              </Text>
-              {view.note !== undefined && (
-                <Text style={[styles.rowNote, { color: tokens.textMuted }]}>{view.note}</Text>
-              )}
-            </View>
-            <Text style={[styles.badge, { color: statusColor(view) }]}>{describeStatus(view)}</Text>
-            <Pressable
-              testID={`vaccine-record-${view.id}`}
-              onPress={() =>
-                router.push(
-                  `/record/vaccine?vaccineName=${encodeURIComponent(view.name)}&doseNumber=${view.doseNumber}`,
-                )
-              }
-              style={[styles.recordBtn, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-              <Text style={[styles.recordBtnText, { color: tokens.textPrimary }]}>记录</Text>
-            </Pressable>
+        {groups.map((group) => (
+          <View key={group.ageMonths}>
+            <Text
+              testID={`vaccines-group-${group.ageMonths}`}
+              style={[styles.groupTitle, { color: tokens.textSecondary }]}>
+              {group.label}
+            </Text>
+            {group.doses.map((view) => {
+              const icon = iconColors(view);
+              return (
+                <View
+                  key={view.id}
+                  testID={`vaccine-row-${view.id}`}
+                  style={[styles.row, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+                  <View style={[styles.rowIcon, { backgroundColor: icon.bg }]}>
+                    <MaterialCommunityIcons name={iconNameFor('vaccine')} size={24} color={icon.fg} />
+                  </View>
+                  <View style={styles.rowMain}>
+                    <Text style={[styles.rowTitle, { color: tokens.textPrimary }]}>
+                      {view.name} · 第{view.doseNumber}剂（{formatDoseAge(view.ageMonths)}）
+                    </Text>
+                    <Text style={[styles.rowSub, { color: tokens.textSecondary }]}>
+                      参考日期 {view.dueDate}
+                      {view.status === 'done' && view.doneDate !== null ? ` · 已接种 ${view.doneDate}` : ''}
+                    </Text>
+                    {view.note !== undefined && (
+                      <Text style={[styles.rowNote, { color: tokens.textMuted }]}>{view.note}</Text>
+                    )}
+                  </View>
+                  <View style={styles.rowRight}>
+                    <Text style={[styles.badge, { color: statusColor(view) }]}>{describeStatus(view)}</Text>
+                    <Pressable
+                      testID={`vaccine-record-${view.id}`}
+                      onPress={() =>
+                        router.push(
+                          `/record/vaccine?vaccineName=${encodeURIComponent(view.name)}&doseNumber=${view.doseNumber}`,
+                        )
+                      }
+                      style={[styles.recordBtn, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+                      <Text style={[styles.recordBtnText, { color: tokens.textPrimary }]}>记录</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              );
+            })}
           </View>
         ))}
 
@@ -208,11 +275,55 @@ const styles = StyleSheet.create({
   content: {
     paddingBottom: spacing.xxl,
   },
-  summary: {
+  // 顶部汇总卡（2026-11-22 第二轮）：三格大数字 + 细进度条 + 原文案辅助行
+  summaryCard: {
     marginHorizontal: spacing.lg,
     marginTop: spacing.sm,
     marginBottom: spacing.md,
-    fontSize: fontSize.md,
+    borderRadius: radius.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.md,
+    gap: spacing.sm,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  summaryCell: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+  },
+  summaryDivider: {
+    width: StyleSheet.hairlineWidth,
+    alignSelf: 'stretch',
+  },
+  summaryNumber: {
+    fontSize: fontSize.xxl,
+    fontWeight: fontWeight.semibold,
+    fontVariant: ['tabular-nums'],
+  },
+  summaryLabel: {
+    fontSize: fontSize.xs,
+  },
+  progressTrack: {
+    height: 6,
+    borderRadius: radius.pill,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: 6,
+    borderRadius: radius.pill,
+  },
+  summaryAux: {
+    fontSize: fontSize.xs,
+  },
+  groupTitle: {
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.sm,
+    marginBottom: spacing.xs,
+    fontSize: fontSize.sm,
     fontWeight: fontWeight.semibold,
   },
   notice: {
@@ -229,12 +340,24 @@ const styles = StyleSheet.create({
   row: {
     marginHorizontal: spacing.lg,
     marginBottom: spacing.sm,
-    borderRadius: radius.md,
+    // 2026-11-22 第二轮：圆角 md(12) → xl(20)，与首页卡片一致
+    borderRadius: radius.xl,
     borderWidth: StyleSheet.hairlineWidth,
     padding: spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+  },
+  rowIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowRight: {
+    alignItems: 'flex-end',
+    gap: spacing.xs,
   },
   rowMain: {
     flex: 1,

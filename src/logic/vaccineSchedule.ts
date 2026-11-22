@@ -225,6 +225,55 @@ export function formatDoseAge(ageMonths: number): string {
   return `${years}岁${months}个月`;
 }
 
+/**
+ * 剂次按月龄分组的组标题（2026-11-22 改版第二轮）。
+ *
+ * 规则按顺序判定（与 tests/vaccineSchedule.test.ts 一起锁死）：
+ *  1) 0 月龄 → 「出生」；
+ *  2) 1..23 月龄 → 「N 月龄」（12 落在这一档，仍是「12 月龄」）；
+ *  3) ≥24 且整岁（ageMonths % 12 === 0）→ 「N 周岁」（24 → 2 周岁，72 → 6 周岁，
+ *     HPV 第 1 剂的 156 → 13 周岁）；
+ *  4) ≥24 且非整岁（数据表里只有 HPV 第 2 剂的 162）→ 「N岁M个月」，
+ *     与 formatDoseAge 的既有写法一致。
+ * 负数 / 非有限值不在数据表范围内：按 0 月龄处理（「出生」），不抛错。
+ */
+export function ageGroupLabel(ageMonths: number): string {
+  if (!Number.isFinite(ageMonths) || ageMonths < 1) return '出生';
+  if (ageMonths < 24) return `${ageMonths} 月龄`;
+  const years = Math.floor(ageMonths / 12);
+  const months = ageMonths % 12;
+  return months === 0 ? `${years} 周岁` : `${years}岁${months}个月`;
+}
+
+/** 按月龄分组后的一组剂次（组内保持传入顺序） */
+export interface AgeGroup {
+  /** 该组的参考月龄（数据表原值，分组键） */
+  ageMonths: number;
+  /** 组标题（ageGroupLabel 的结果） */
+  label: string;
+  doses: VaccineDoseView[];
+}
+
+/**
+ * 按 ageMonths 分组：组顺序 = 传入顺序中该月龄首次出现的顺序
+ * （传入的 doses 已按参考日期排序，组序因此与页面既有排序一致），组内顺序不变。
+ */
+export function groupDosesByAge(doses: readonly VaccineDoseView[]): AgeGroup[] {
+  const byAge = new Map<number, AgeGroup>();
+  const out: AgeGroup[] = [];
+  for (const dose of doses) {
+    const existing = byAge.get(dose.ageMonths);
+    if (existing === undefined) {
+      const group: AgeGroup = { ageMonths: dose.ageMonths, label: ageGroupLabel(dose.ageMonths), doses: [dose] };
+      byAge.set(dose.ageMonths, group);
+      out.push(group);
+    } else {
+      existing.doses.push(dose);
+    }
+  }
+  return out;
+}
+
 /** 状态徽标文案 */
 export function describeStatus(view: VaccineDoseView): string {
   if (view.status === 'done') return '已接种';

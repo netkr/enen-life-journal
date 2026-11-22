@@ -2,7 +2,7 @@
 
 > 本文按 `frontend-aesthetics` 技能第 4 步输出（token 提案表 + 验收清单），内容与代码一致、可复核。
 > 权威实现：`src/theme/tokens.ts`；对比度守卫：`tests/contrast.test.ts`；色彩角色守卫：`tests/themeRoles.test.ts`。
-> 最后核对：2026-11-22（提交「前端改版第一轮：柔和马卡龙配色 + 首页分组/名称/今日概览」）。
+> 最后核对：2026-11-22（第二轮：生长曲线最新值/历史、疫苗按月龄分组、全部活动网格）。
 
 ## 1. 风格定位
 
@@ -105,11 +105,55 @@
 4. **活动卡片流**：按 `group_key` 分组（组顺序 = 组内最小 `sort_order`，见 `src/logic/groups.ts`），每组上方 13px textSecondary 小标题（喂养 / 睡眠 / 排便 / 补充剂 / 护理 / 健康 / 生长）。卡片 = 分组色圆底图标（44dp / 图标 24px）+ 活动名称（16px semibold）+ 上次距今 + 今天 · 最近24小时；没有记录时副行为「还没有记录，点 + 开始」（textMuted），图标圆底降透明度。
 5. **底部入口**：2 列小方块网格（搜索 / 全部活动 / 生长曲线 / 疫苗计划 / 全部记录），图标用 primaryText、文字用 textPrimary，每块 ≥56dp。
 
+## 6.2 生长曲线页结构（2026-11-22 第二轮，对应 `app/growth.tsx`）
+
+自上而下：
+
+1. **指标胶囊**（`curve-tab-weight` / `curve-tab-height` / `curve-tab-head`，不变）。
+2. **图表卡**（`GrowthChart`，`growth-chart`，不变：5 条参考线 + 测量点，冒烟按像素统计校验）。
+3. **测量点数行**（`growth-point-count`，文案格式 `^[0-9]+ 个测量点$` 不许改，冒烟正则匹配）。
+4. **最新一次测量卡**（`growth-latest`，本轮新增）：主行「9.5 kg · 约 P12」（数值 + 单位 + 约 P 几），
+   副行「2026-11-20 · 18.9 月龄」，末行小字「仅供参考，不作诊断」。
+   百分位为 null（WHO 月龄越界等）时不显示百分位、也不出现「约」字。
+5. **测量历史**（`growth-history`，本轮新增）：只列当前指标，日期倒序；每行 `growth-history-row-${recordId}`，
+   点行与点图上测量点同效（复用同一个 `selectedId`）；超过 10 条只显示前 10 条 + 「查看全部」跳时间轴。
+6. **来源行**（`参考线数据来源：WHO Child Growth Standards (2006)`，不变）。
+
+**百分位措辞约定（本轮新增，全局适用）**：
+
+- 页面上的百分位一律写「约 P12」——带「约」字，表示按 WHO LMS 模型估算，不是诊断结论；
+- 取整：四舍五入到整数；舍入后 `<1` 显示「<P1」、`>99` 显示「>P99」——P0 / P100 统计上不可达，
+  直接显示会被误读成「垫底 / 最高」这类极端读数；
+- 只要页面出现百分位，就配一行小字「仅供参考，不作诊断」；不得出现「正常 / 异常 / 偏瘦 / 超重」这类结论词；
+- 实现：`src/logic/growthSummary.ts`（`percentileLabel` / `headlineText` / `sublineText`），守卫 `tests/growthSummary.test.ts`。
+
+## 6.3 疫苗计划页结构（2026-11-22 第二轮，对应 `app/vaccines.tsx`）
+
+1. **顶部汇总卡**（`vaccines-summary-card`）：三格大数字 + 小标签——已接种（`group.care.deep`）、
+   逾期（`danger`）、未到期（`textSecondary`）；下方细进度条（`vaccines-progress`，底 `sunken`、
+   填充 `group.care.deep`、高 6、圆角 pill）= 已接种占总剂次的比例。
+   原汇总文案「已接种 N · 逾期 N · 未到期 N」保留为卡片底部辅助行（`vaccines-summary`，小字 `textMuted`）。
+2. **按月龄分组**：组标题 13px `textSecondary`（`vaccines-group-${ageMonths}`）。标题规则
+   `src/logic/vaccineSchedule.ts` 的 `ageGroupLabel`：0 →「出生」；1–23 →「N 月龄」；
+   ≥24 整岁 →「N 周岁」（24→2 周岁、72→6 周岁、HPV 156→13 周岁）；≥24 非整岁 →「N岁M个月」（162→13岁6个月）。
+3. **剂次行**（`vaccine-row-*`，圆角 `radius.xl`）：左侧 44dp 圆底 + 24px needle 图标，颜色按状态区分
+   （已接种 care tint/deep、逾期 health tint/deep、未到期 sunken 底 + textMuted 图标）；
+   右侧状态徽标 + 「记录」幽灵按钮（48dp，不变）。
+4. 免责声明（`vaccines-disclaimer`）、来源行（`vaccines-source`）、文案、排序逻辑全部不变。
+
+## 6.4 全部活动页结构（2026-11-22 第二轮，对应 `app/all-activities.tsx`）
+
+1. 按 `group_key` 分组（复用 `src/logic/groups.ts` 的 `groupHomeTypes`：组名映射 + 组顺序 = 组内最小 `sort_order`），
+   每组上方 13px `textSecondary` 小标题。
+2. 组内 **2 列网格方块**（每块宽 48%、最小高度 88dp、圆角 `radius.xl`、surface 底 + 发丝边框）：
+   44dp 分类色圆底图标 + 活动名称（16px semibold）+ 单位小字（有单位时）。
+3. 整块都是点击热区（`activity-row-${id}` 挂在 Pressable 上），点任意位置进对应录入弹窗。
+
 ## 7. 本次不做
 
 - 不换品牌色（primary #C33F58 与色相不动），不加新色相（danger 是语义色，非品牌调整）。
 - 不引入 UI 组件库（RN 原生组件 + 现有 token 体系够用）。
-- 第一轮（2026-11-22）只改全站配色 + 首页结构；**其他页面的结构第二轮再处理**（本轮只随 token 自动换色）。
+- 第一轮（2026-11-22）只改全站配色 + 首页结构；第二轮（2026-11-22）已补生长曲线 / 疫苗计划 / 全部活动三页结构（见 §6.2–§6.4），其余页面仍只随 token 自动换色。
 - 不做动效（现状无自定义动画，维持）；不加插画 / 贴纸 / 渐变按钮 / 阴影 / 霓虹。
 
 ## 8. 验收清单（可复核）
@@ -119,4 +163,6 @@
 3. 触控目标 ≥44×44 —— 疫苗「记录」按钮 minHeight 48；返回键 hitSlop 有效高度 ≥47（布局高度不变）；首页卡片按钮 40 + hitSlop 4 = 48。
 4. 正文 16px —— 疫苗行标题 fontSize.lg=16；首页卡片活动名称 fontSize.lg=16。
 5. 浅色 / 深色双主题 —— contrast.test.ts 对两套 scheme 各 59 对全量断言。
-6. 今日概览口径 —— `npm test`（tests/overview.test.ts：正常合计 / 跨零点裁剪 / 进行中 / 排除 water·pump / 无记录为 0 / 时间倒置负例）。
+6. 今日概览口径 —— `npm test`（tests/overview.test.ts：正常合计 / 跨零点裁剪 / 进行中 / 排除 water·pump / 无记录为 0 / 时间倒置负例 / 睡眠不足 1 分钟显示「<1分」）。
+7. 生长曲线百分位措辞 —— `npm test`（tests/growthSummary.test.ts：正常值 / 无测量点 / 百分位 null / 四舍五入边界 <P1·>P99 / 历史倒序与 10 条上限）。
+8. 疫苗按月龄分组标题 —— `npm test`（tests/vaccineSchedule.test.ts：0 / 1 / 12 / 18 / 24 / 48 / 72 / 156 与 162）。

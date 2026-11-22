@@ -103,10 +103,13 @@ export function computeOverview(
 
 /**
  * 睡眠时长文案：「X小时Y分」，不足 1 小时只显示「Y分」，整点小时省略「0分」。
- * 0 → 「0分」；负值按 0 处理（防御，正常路径不会出现）。
+ * 0 → 「0分」；大于 0 但不足 1 分钟 → 「<1分」（2026-11-22 第二轮：
+ * 原来秒级记录一律显示「0分」，让人以为没记上）；负值按 0 处理（防御，正常路径不会出现）。
  */
 export function formatSleepText(ms: number): string {
-  const totalMin = Math.floor(Math.max(0, ms) / 60_000);
+  const safeMs = Math.max(0, ms);
+  const totalMin = Math.floor(safeMs / 60_000);
+  if (totalMin === 0) return safeMs > 0 ? '<1分' : '0分';
   if (totalMin < 60) return `${totalMin}分`;
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;

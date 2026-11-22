@@ -11,9 +11,11 @@ import {
   type VaccineDoseDef,
 } from '../src/data/vaccine-schedule.ts';
 import {
+  ageGroupLabel,
   buildVaccinePlan,
   describeStatus,
   formatDoseAge,
+  groupDosesByAge,
   type VaccineRecordLike,
 } from '../src/logic/vaccineSchedule.ts';
 import { addCalendarMonths } from '../src/logic/age.ts';
@@ -373,4 +375,46 @@ test('formatDoseAge：出生时 / 月龄 / 周岁 / 岁月组合', () => {
   assert.equal(formatDoseAge(72), '6周岁');
   assert.equal(formatDoseAge(156), '13周岁');
   assert.equal(formatDoseAge(162), '13岁6个月');
+});
+
+/* ---------------------------- 按月龄分组（2026-11-22 第二轮） ---------------------------- */
+
+test('ageGroupLabel：0 / 1 / 12 / 18 / 24 / 48 / 72 / 156 的组标题', () => {
+  assert.equal(ageGroupLabel(0), '出生');
+  assert.equal(ageGroupLabel(1), '1 月龄');
+  assert.equal(ageGroupLabel(12), '12 月龄');
+  assert.equal(ageGroupLabel(18), '18 月龄');
+  assert.equal(ageGroupLabel(24), '2 周岁');
+  assert.equal(ageGroupLabel(48), '4 周岁');
+  assert.equal(ageGroupLabel(72), '6 周岁');
+  // HPV 第 1 剂：13 周岁（156 月 = 13 × 12）
+  assert.equal(ageGroupLabel(156), '13 周岁');
+});
+
+test('ageGroupLabel：≥24 非整岁按「N岁M个月」（数据表里只有 HPV 第 2 剂的 162）', () => {
+  assert.equal(ageGroupLabel(162), '13岁6个月');
+});
+
+test('ageGroupLabel：负数 / 非有限值按 0 月龄（「出生」）处理，不抛错', () => {
+  assert.equal(ageGroupLabel(-1), '出生');
+  assert.equal(ageGroupLabel(Number.NaN), '出生');
+});
+
+test('groupDosesByAge：组顺序 = 首次出现顺序，组内保持传入顺序', () => {
+  const plan = buildVaccinePlan({ birthday: BIRTHDAY, gender: 'female', today: '2026-11-20', records: [] });
+  const groups = groupDosesByAge(plan.doses);
+  // 组标题互不重复，且每组内的剂次保持 plan.doses 的既有顺序
+  const labels = groups.map((g) => g.label);
+  assert.equal(new Set(labels).size, labels.length, `组标题出现重复：${labels.join(' / ')}`);
+  const flat = groups.flatMap((g) => g.doses.map((d) => d.id));
+  assert.deepEqual(flat, plan.doses.map((d) => d.id), '分组后按组展开的顺序必须与 plan.doses 一致');
+  // 每组内 ageMonths 与组键一致
+  for (const g of groups) {
+    assert.ok(g.doses.every((d) => d.ageMonths === g.ageMonths), `${g.label} 组内混入其他月龄`);
+    assert.equal(g.label, ageGroupLabel(g.ageMonths));
+  }
+});
+
+test('groupDosesByAge：空输入返回空数组', () => {
+  assert.deepEqual(groupDosesByAge([]), []);
 });

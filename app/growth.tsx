@@ -12,6 +12,11 @@
  * - 测量点数据：record 表中 typeId 为 weight / height / head_circumference
  *   的未软删记录（store.loadGrowth → listGrowthMeasurements）；
  *   这三类是首页不展示的活动，唯一录入入口在「全部活动」页。
+ * - 2026-11-22 改版第二轮：图表下方新增「最新一次测量」卡（testID growth-latest，
+ *   数值 + 约 P 几 + 日期 · 月龄 + 「仅供参考，不作诊断」）与「测量历史」列表
+ *   （testID growth-history，日期倒序、最多 10 条，点行 = 点图上那个点；
+ *   超过 10 条给「查看全部」跳时间轴）。取数与文案规则在
+ *   src/logic/growthSummary.ts（纯函数 + tests/growthSummary.test.ts）。
  */
 
 import { router, useFocusEffect } from 'expo-router';
@@ -31,6 +36,13 @@ import {
 } from '../src/components/growthModel.ts';
 import type { Indicator } from '../src/logic/who.ts';
 import { ageTextFor } from '../src/logic/age.ts';
+import {
+  headlineText,
+  historyPreview,
+  latestMeasurement,
+  sublineText,
+  type MeasurementLike,
+} from '../src/logic/growthSummary.ts';
 import { useAppStore } from '../src/store/useAppStore.ts';
 import { fontSize, fontWeight, radius, spacing } from '../src/theme/tokens.ts';
 import { useTokens } from '../src/theme/useTokens.ts';
@@ -79,6 +91,25 @@ export default function GrowthScreen() {
     () => (sex === null || birthday === null ? null : computeChartGeometry(indicator, sex, points)),
     [sex, birthday, indicator, points],
   );
+
+  // 当前指标的「最新一次」与「测量历史」（2026-11-22 第二轮）：
+  // 取数与文案规则全在 src/logic/growthSummary.ts（纯函数 + 单测）。
+  // 必须放在下面「性别未设置」早返回之前，保持 hooks 调用顺序稳定。
+  const measurements = useMemo<MeasurementLike[]>(
+    () =>
+      indicatorPoints.map((p) => ({
+        recordId: p.recordId,
+        indicator: p.indicator,
+        ageMonths: p.ageMonths,
+        amount: p.value,
+        unit: p.unit,
+        dateKey: p.dateKey,
+        percentile: p.percentile,
+      })),
+    [indicatorPoints],
+  );
+  const latest = useMemo(() => latestMeasurement(measurements, indicator), [measurements, indicator]);
+  const history = useMemo(() => historyPreview(measurements, indicator), [measurements, indicator]);
 
   const goBack = () => {
     if (router.canDismiss()) router.back();
@@ -204,6 +235,54 @@ export default function GrowthScreen() {
           {indicatorPoints.length} 个测量点
         </Text>
 
+        {/* 最新一次测量（2026-11-22 第二轮）：数值 + 单位 + 约 P 几 + 日期 · 月龄。
+            百分位只显示「约 P*」，并配一行「仅供参考，不作诊断」小字；
+            没有测量点（latest === null）时整块不渲染。 */}
+        {latest !== null && (
+          <View
+            testID="growth-latest"
+            style={[styles.latestCard, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+            <Text style={[styles.latestHeadline, { color: tokens.textPrimary }]}>{headlineText(latest)}</Text>
+            <Text style={[styles.latestSubline, { color: tokens.textSecondary }]}>{sublineText(latest)}</Text>
+            <Text style={[styles.latestNote, { color: tokens.textMuted }]}>仅供参考，不作诊断</Text>
+          </View>
+        )}
+
+        {/* 测量历史（当前指标，日期倒序，最多 10 条；点某行 = 点图上那个点） */}
+        {history.rows.length > 0 && (
+          <View testID="growth-history" style={styles.history}>
+            <Text style={[styles.historyTitle, { color: tokens.textSecondary }]}>测量历史</Text>
+            {history.rows.map((row) => {
+              const isSelected = row.recordId === selectedId;
+              return (
+                <Pressable
+                  key={row.recordId}
+                  testID={`growth-history-row-${row.recordId}`}
+                  onPress={() => setSelectedId(row.recordId)}
+                  accessibilityLabel={`${row.dateKey}，${headlineText(row)}`}
+                  style={[
+                    styles.historyRow,
+                    { backgroundColor: tokens.surface, borderColor: isSelected ? tokens.primary : tokens.border },
+                  ]}>
+                  <Text style={[styles.historyDate, { color: tokens.textSecondary }]}>{row.dateKey}</Text>
+                  <Text style={[styles.historyValue, { color: tokens.textPrimary }]}>{headlineText(row)}</Text>
+                </Pressable>
+              );
+            })}
+            {history.hiddenCount > 0 && (
+              <Pressable
+                testID="growth-history-more"
+                onPress={() => router.push('/timeline')}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                style={[styles.moreBtn, { borderColor: tokens.border, backgroundColor: tokens.surface }]}>
+                <Text style={[styles.moreBtnText, { color: tokens.primaryText }]}>
+                  查看全部（共 {history.rows.length + history.hiddenCount} 条）
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        )}
+
         <Text style={[styles.attribution, { color: tokens.textMuted }]}>
           参考线数据来源：WHO Child Growth Standards (2006)
         </Text>
@@ -286,6 +365,68 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
     marginHorizontal: spacing.lg,
     fontSize: fontSize.md,
+  },
+  // 最新一次测量卡（2026-11-22 第二轮）：surface + 发丝边框 + radius.xl，不加阴影
+  latestCard: {
+    marginTop: spacing.md,
+    marginHorizontal: spacing.lg,
+    borderRadius: radius.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: spacing.md,
+    gap: 2,
+  },
+  latestHeadline: {
+    fontSize: fontSize.xxl,
+    lineHeight: 26,
+    fontWeight: fontWeight.semibold,
+  },
+  latestSubline: {
+    fontSize: fontSize.sm,
+    lineHeight: 18,
+  },
+  latestNote: {
+    fontSize: fontSize.xs,
+    lineHeight: 16,
+  },
+  // 测量历史：小标题 13px textSecondary（沿用首页分组小标题），行卡片 surface + 发丝边框
+  history: {
+    marginTop: spacing.lg,
+    marginHorizontal: spacing.lg,
+    gap: spacing.xs,
+  },
+  historyTitle: {
+    fontSize: fontSize.sm,
+    marginBottom: spacing.xs,
+  },
+  historyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+    minHeight: 48,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  historyDate: {
+    fontSize: fontSize.sm,
+  },
+  historyValue: {
+    fontSize: fontSize.md,
+    fontWeight: fontWeight.semibold,
+  },
+  moreBtn: {
+    marginTop: spacing.sm,
+    minHeight: 48,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  moreBtnText: {
+    fontSize: fontSize.md,
+    fontWeight: fontWeight.semibold,
   },
   attribution: {
     marginTop: spacing.sm,

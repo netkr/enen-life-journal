@@ -185,3 +185,12 @@ test('formatSleepText：X小时Y分 / 不足 1 小时只显示 Y分', () => {
   // 负值按 0 处理（防御）
   assert.equal(formatSleepText(-1), '0分');
 });
+
+test('formatSleepText：不足 1 分钟但大于 0 显示「<1分」（2026-11-22 第二轮）', () => {
+  // 0 秒：真的没记 → 「0分」
+  assert.equal(formatSleepText(0), '0分');
+  // 10 秒：记了但不足 1 分钟 → 「<1分」（原来显示「0分」，让人以为没记上）
+  assert.equal(formatSleepText(10_000), '<1分');
+  // 60 秒：正好 1 分钟 → 「1分」
+  assert.equal(formatSleepText(60_000), '1分');
+});
