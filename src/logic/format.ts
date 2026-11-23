@@ -8,7 +8,7 @@
  * 守卫约束。类型一律 import type 引入（运行时被剥离，不会真正加载 RN/Expo 模块）。
  */
 
-import type { ActivityTypeRow, RecordRow } from '../db/types.ts';
+import type { ActivityTypeRow } from '../db/types.ts';
 import type { TypeSummary } from '../db/queries.ts';
 
 /**
@@ -49,8 +49,18 @@ export function fmtNum(n: number): string {
   return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
 }
 
+/** 关键值文案所需的最小记录形状（RecordRow 结构上可赋值给它） */
+export interface KeyValueLike {
+  started_at: number;
+  ended_at: number | null;
+  amount: number | null;
+  unit: string | null;
+  count: number | null;
+  detail: string | null;
+}
+
 /** 上次记录的括号内关键值；没有可展示值时返回空串 */
-export function lastValueText(type: ActivityTypeRow, last: RecordRow | null): string {
+export function lastValueText(type: ActivityTypeRow, last: KeyValueLike | null): string {
   if (last === null) return '';
   switch (type.metric_kind) {
     case 'duration':

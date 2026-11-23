@@ -80,38 +80,47 @@ export function ActivityCard({
     <View
       testID={`card-${type.id}`}
       style={[styles.card, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-      <View
-        style={[
-          styles.badge,
-          { backgroundColor: group.tint },
-          // 没有记录时图标圆底整体降透明度，视觉上弱化（不影响任何文字对比度）
-          isEmpty && styles.badgeEmpty,
-        ]}>
-        <MaterialCommunityIcons name={iconNameFor(type.icon_key)} size={24} color={group.deep} />
-      </View>
-
-      <View style={styles.middle}>
-        <Text
-          numberOfLines={1}
-          style={[styles.name, { color: tokens.textPrimary }]}>
-          {type.name}
-        </Text>
-        <Text
-          testID={`card-${type.id}-last`}
-          numberOfLines={1}
-          style={[styles.last, { color: isEmpty ? tokens.textMuted : tokens.textSecondary }]}>
-          {lastText}
-        </Text>
-        <View style={styles.statsRow}>
-          <Text testID={`card-${type.id}-today`} style={[styles.stat, { color: tokens.textSecondary }]}>
-            {stats.today}
-          </Text>
-          <Text style={[styles.statDot, { color: tokens.textMuted }]}>·</Text>
-          <Text testID={`card-${type.id}-24h`} style={[styles.stat, { color: tokens.textSecondary }]}>
-            {stats.last24h}
-          </Text>
+      {/* 卡片主体（图标 + 名称 + 副行）点击进入该项目的记录列表：
+          修改 / 删除历史记录的入口从「全部记录 → 展开某天 → 点某条」缩短到 1 步。
+          右侧 + / 开始计时按钮不在这个 Pressable 内（testID 全部保持不变）。 */}
+      <Pressable
+        testID={`card-${type.id}-open`}
+        onPress={() => router.push(`/records/${type.id}`)}
+        accessibilityLabel={`查看${type.name}的记录`}
+        style={styles.openArea}>
+        <View
+          style={[
+            styles.badge,
+            { backgroundColor: group.tint },
+            // 没有记录时图标圆底整体降透明度，视觉上弱化（不影响任何文字对比度）
+            isEmpty && styles.badgeEmpty,
+          ]}>
+          <MaterialCommunityIcons name={iconNameFor(type.icon_key)} size={24} color={group.deep} />
         </View>
-      </View>
+
+        <View style={styles.middle}>
+          <Text
+            numberOfLines={1}
+            style={[styles.name, { color: tokens.textPrimary }]}>
+            {type.name}
+          </Text>
+          <Text
+            testID={`card-${type.id}-last`}
+            numberOfLines={1}
+            style={[styles.last, { color: isEmpty ? tokens.textMuted : tokens.textSecondary }]}>
+            {lastText}
+          </Text>
+          <View style={styles.statsRow}>
+            <Text testID={`card-${type.id}-today`} style={[styles.stat, { color: tokens.textSecondary }]}>
+              {stats.today}
+            </Text>
+            <Text style={[styles.statDot, { color: tokens.textMuted }]}>·</Text>
+            <Text testID={`card-${type.id}-24h`} style={[styles.stat, { color: tokens.textSecondary }]}>
+              {stats.last24h}
+            </Text>
+          </View>
+        </View>
+      </Pressable>
 
       <View style={styles.btnRow}>
         {type.metric_kind === 'duration' && (
@@ -157,6 +166,14 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  openArea: {
+    // 卡片主体（图标 + 文字三行）是独立热区：点它进记录列表，
+    // 右侧 + / 开始计时按钮在这个 Pressable 之外，互不重叠。
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
   },
   badgeEmpty: {
     opacity: 0.55,

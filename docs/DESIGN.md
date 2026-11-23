@@ -185,6 +185,28 @@
    textMuted / primaryText / danger / primary 填充 / group.*），没有引入新色值，
    现有 118 对守卫不变。
 
+## 6.7 单项目记录列表与历史编辑入口（2026-11-23，对应 `app/records/[typeId].tsx`）
+
+1. **单项目记录列表**（`type-records-screen`）：标题「{项目名}记录」（`type-records-title`），
+   返回键 `type-records-back`（hitSlop 补偿）。记录按本地自然日分组、日期倒序，
+   每天一个小标题（`type-day-{YYYY-MM-DD}`：今天 / 昨天 / M月D日 周X）。
+   每行（`type-rec-{id}`，surface 底 + 发丝边框 + `radius.lg`，最小高 52dp）=
+   `HH:mm`（tabular-nums）+ 关键值（复用 `format.ts` 的 `lastValueText`），
+   结束时间与备注为 12px `textSecondary` 小字。点一行进编辑表单，长按弹系统 Alert
+   「删除这条记录？」→ 软删 + 撤销条（`undo-bar` / `undo-button`，与时间轴共用
+   `src/components/UndoBar.tsx`，逻辑在 store）。首屏 200 条
+   （`TYPE_RECORDS_PAGE_SIZE`），底部「加载更多」按 offset 追加；空状态「还没有记录」。
+2. **入口**：首页卡片主体（`card-{id}-open`）→ 列表；全部活动方块右上角 44dp
+   图标按钮（`activity-list-{id}`）→ 列表（点方块本身仍是新增记录）；生长曲线
+   历史行右侧「编辑」（`growth-history-edit-{recordId}`）→ 编辑表单；时间轴日卡
+   收起时一行 `textMuted` 提示（`day-hint-{date}`）「点开查看明细，可修改或删除」。
+3. **保存后提示条**（`saved-bar`）：新增记录保存成功回到首页后出现在底部导航栏上方，
+   「修改」（`saved-edit`）/「撤销」（`saved-undo`），5 秒自动消失；外层与条内都是
+   `pointerEvents="box-none"`，只有两个按钮接收触摸，不拦截下层点击。
+4. 编辑表单标题「编辑{项目名} · M月D日 HH:mm」；「删除这条记录」前加系统 Alert 确认框。
+5. 本页只用既有 token（surface / border / textPrimary / textSecondary / textMuted /
+   primaryText / danger / primary 填充 / group.*），对比度守卫 118 对不变。
+
 ## 7. 本次不做
 
 - 不换品牌色（primary #C33F58 与色相不动），不加新色相（danger 是语义色，非品牌调整）。

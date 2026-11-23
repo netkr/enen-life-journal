@@ -26,6 +26,7 @@ import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -44,7 +45,7 @@ import {
   updateRecord,
 } from '../../src/db/queries.ts';
 import type { ActivityTypeRow, RecordRow } from '../../src/db/types.ts';
-import { fmtNum, formatClock } from '../../src/logic/format.ts';
+import { fmtNum, formatClock, lastValueText } from '../../src/logic/format.ts';
 import {
   formatEndLabel,
   formatTimeLabel,
@@ -71,6 +72,15 @@ function hhmmOf(ms: number): string {
   const p = localParts(ms, -new Date(ms).getTimezoneOffset());
   const pad2 = (n: number) => String(n).padStart(2, '0');
   return `${pad2(p.hour)}:${pad2(p.minute)}`;
+}
+
+/**
+ * 编辑模式标题的后半段：「M月D日 HH:mm」。
+ * 跟随表单里当前选中的时间（startMs），保存后标题与落库时间一致。
+ */
+function editStamp(ms: number, offsetMinutes: number, clockFormat: '12' | '24'): string {
+  const p = localParts(ms, offsetMinutes);
+  return `${p.month}月${p.day}日 ${formatClock(ms, clockFormat, offsetMinutes)}`;
 }
 
 /**
@@ -244,10 +254,20 @@ export default function RecordModal() {
 
   const onDelete = () => {
     if (recordId === undefined) return;
-    // 软删（is_deleted=1，绝不 DELETE）+ 开启 5 秒撤销窗口 → 返回时间轴
-    deleteRecord(recordId);
-    if (router.canDismiss()) router.back();
-    else router.replace('/');
+    // 删除前二次确认（2026-11-23）：误删防护；确认后仍走软删 + 5 秒撤销窗口
+    Alert.alert('删除这条记录？', '删除后 5 秒内可以撤销。', [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '删除',
+        style: 'destructive',
+        onPress: () => {
+          // 软删（is_deleted=1，绝不 DELETE）+ 开启 5 秒撤销窗口 → 返回上一页
+          deleteRecord(recordId);
+          if (router.canDismiss()) router.back();
+          else router.replace('/');
+        },
+      },
+    ]);
   };
 
   const onSave = () => {
@@ -333,7 +353,19 @@ export default function RecordModal() {
         updateRecord(getDb(), recordId, payload);
         useAppStore.getState().refresh();
       } else {
-        addRecord(payload);
+        // 新增：保存后回上一页，首页底部弹出「已记录…」提示条（可修改 / 撤销）。
+        // 关键值文案复用 format.ts 的 lastValueText（与卡片 / 时间轴同一套）。
+        addRecord(payload, {
+          typeName: type.name,
+          valueText: lastValueText(type, {
+            started_at: startedAt,
+            ended_at: endedAt,
+            amount,
+            unit,
+            count,
+            detail: hasDetail ? JSON.stringify(detailObj) : null,
+          }),
+        });
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -351,7 +383,7 @@ export default function RecordModal() {
       ]}>
       <View style={styles.header}>
         <Text testID="record-title" style={[styles.title, { color: tokens.textPrimary }]}>
-          {isEdit ? `编辑${type.name}` : type.name}
+          {isEdit ? `编辑${type.name} · ${editStamp(startMs, offsetMinutes, clockFormat)}` : type.name}
         </Text>
         <Pressable testID="record-cancel" onPress={onCancel} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}>
           <Text style={[styles.cancelText, { color: tokens.textSecondary }]}>取消</Text>

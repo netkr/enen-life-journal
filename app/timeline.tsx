@@ -15,9 +15,10 @@ import { useCallback } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { TimelineDayCard } from '../src/components/TimelineDayCard.tsx';
+import { UndoBar } from '../src/components/UndoBar.tsx';
 import type { RecordRow } from '../src/db/types.ts';
 import { useAppStore } from '../src/store/useAppStore.ts';
-import { fontSize, fontWeight, radius, spacing } from '../src/theme/tokens.ts';
+import { fontSize, fontWeight, spacing } from '../src/theme/tokens.ts';
 import { useTokens } from '../src/theme/useTokens.ts';
 
 export default function TimelineScreen() {
@@ -27,7 +28,6 @@ export default function TimelineScreen() {
   const timelineTypes = useAppStore((s) => s.timelineTypes);
   const loadTimeline = useAppStore((s) => s.loadTimeline);
   const undoId = useAppStore((s) => s.undoId);
-  const undoDelete = useAppStore((s) => s.undoDelete);
 
   // 每次聚焦（含从编辑弹窗返回）都从库重读：编辑时间后统计立即按新时间重算
   useFocusEffect(
@@ -56,19 +56,7 @@ export default function TimelineScreen() {
         <View style={styles.topBarSpacer} />
       </View>
 
-      {undoId !== null && (
-        <View
-          testID="undo-bar"
-          style={[styles.undoBar, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-          <Text style={[styles.undoText, { color: tokens.textPrimary }]}>已删除 1 条记录</Text>
-          <Pressable
-            testID="undo-button"
-            onPress={undoDelete}
-            style={[styles.undoBtn, { backgroundColor: tokens.primary }]}>
-            <Text style={[styles.undoBtnText, { color: tokens.onPrimary }]}>撤销</Text>
-          </Pressable>
-        </View>
-      )}
+      {undoId !== null && <UndoBar />}
 
       <ScrollView contentContainerStyle={styles.content}>
         {timelineDays.length === 0 ? (
@@ -119,32 +107,6 @@ const styles = StyleSheet.create({
   },
   topBarSpacer: {
     minWidth: 64,
-  },
-  undoBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginHorizontal: spacing.lg,
-    marginBottom: spacing.sm,
-    paddingVertical: spacing.sm,
-    paddingLeft: spacing.md,
-    paddingRight: spacing.sm,
-    borderRadius: radius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    gap: spacing.sm,
-  },
-  undoText: {
-    flex: 1,
-    fontSize: fontSize.md,
-    fontWeight: fontWeight.semibold,
-  },
-  undoBtn: {
-    borderRadius: radius.md,
-    paddingVertical: spacing.xs + 2,
-    paddingHorizontal: spacing.md,
-  },
-  undoBtnText: {
-    fontSize: fontSize.md,
-    fontWeight: fontWeight.semibold,
   },
   content: {
     paddingBottom: spacing.xxl,

@@ -114,6 +114,8 @@ export default function RootLayout() {
         <Stack.Screen name="about" options={{ headerShown: false }} />
         {/* 项目管理（2026-11-23）：新增 / 删除 / 恢复 / 首页显示，页面自绘头部 */}
         <Stack.Screen name="activity-types" options={{ headerShown: false }} />
+        {/* 单项目记录列表（2026-11-23）：点一行改，长按删；页面自绘头部 */}
+        <Stack.Screen name="records/[typeId]" options={{ headerShown: false }} />
       </Stack>
       {coveringForOnboarding && (
         <View

@@ -79,6 +79,21 @@ export interface TimelineDay {
   records: RecordRow[];
 }
 
+/**
+ * 「已记录，可修改 / 撤销」提示条（2026-11-23）。
+ * 只在新增记录保存成功后出现（编辑保存不出现——那次改动本身就是用户主动的），
+ * 5 秒后自动消失；「撤销」= 软删刚保存的那条（同样绝不 DELETE）。
+ */
+export interface SavedBanner {
+  /** 刚写入的记录 id（撤销 / 修改都按它定位） */
+  recordId: string;
+  typeId: string;
+  /** 提示条文案里的项目名 */
+  typeName: string;
+  /** 关键值文案（复用 format.ts 的同一套，如「100 ml」/「5 分钟」） */
+  valueText: string;
+}
+
 /** 首页所需的数据快照 */
 export interface AppState {
   /** init() 是否已跑完（成功或失败都算），根布局据此决定是否继续渲染 */
@@ -103,8 +118,14 @@ export interface AppState {
   refresh: () => void;
   /** 写库保存宝宝档案，随后 refresh() */
   saveBaby: (profile: { name: string; gender: string | null; birthdayDate: string | null }) => void;
-  /** 插入一条记录（id 在 store 内生成）并 refresh()；供快捷录入弹窗保存用 */
-  addRecord: (rec: Omit<NewRecordInput, 'id'>) => void;
+  /**
+   * 插入一条记录（id 在 store 内生成）并 refresh()；供快捷录入弹窗保存用。
+   * 传入 banner 时同时弹出底部「已记录…」提示条（5 秒后自动消失）。
+   */
+  addRecord: (
+    rec: Omit<NewRecordInput, 'id'>,
+    banner?: { typeName: string; valueText: string },
+  ) => void;
   /** 结束当前进行中记录（endedAt = 当前毫秒）并 refresh()；无进行中记录时空操作 */
   stopOngoing: () => void;
   /** 一键开始计时：已有进行中记录时返回 false 且不写库；否则插入进行中记录并 refresh() */
@@ -115,6 +136,12 @@ export interface AppState {
   timelineDays: TimelineDay[];
   /** 最近一次软删的记录 id（撤销窗口内可撤销），窗口外 / 无删除时为 null */
   undoId: string | null;
+  /** 新增记录成功后的「已记录，可修改 / 撤销」提示条；5 秒后自动消失 */
+  savedBanner: SavedBanner | null;
+  /** 用户主动关掉提示条（点「修改」或超时） */
+  dismissSavedBanner: () => void;
+  /** 撤销刚保存的那条记录（软删 + 清掉提示条；绝不 DELETE） */
+  undoLastSaved: () => void;
   /** 从库重读时间轴数据（进入时间轴页、删除、撤销后调用；不做缓存） */
   loadTimeline: () => void;
   /** 软删一条记录（绝不 DELETE）并开启 5 秒撤销窗口，随后刷新时间轴与首页 */
@@ -156,6 +183,9 @@ function errorMessage(e: unknown): string {
 /** 撤销窗口：删除后 5 秒内可撤销（PRD §4.4） */
 const UNDO_WINDOW_MS = 5000;
 
+/** 「已记录」提示条的显示时长（与撤销窗口同口径：5 秒） */
+const SAVED_BANNER_MS = 5000;
+
 /** 撤销倒计时（模块级：定时器不属于渲染状态，不放进 store state） */
 let undoTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -163,6 +193,16 @@ function clearUndoTimer(): void {
   if (undoTimer !== null) {
     clearTimeout(undoTimer);
     undoTimer = null;
+  }
+}
+
+/** 「已记录」提示条倒计时（同样放模块级） */
+let savedTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearSavedTimer(): void {
+  if (savedTimer !== null) {
+    clearTimeout(savedTimer);
+    savedTimer = null;
   }
 }
 
@@ -213,6 +253,7 @@ export const useAppStore = create<AppState>()((set) => ({
   timelineTypes: [],
   timelineDays: [],
   undoId: null,
+  savedBanner: null,
   growthRecords: [],
   vaccineRecords: [],
   error: null,
@@ -249,9 +290,44 @@ export const useAppStore = create<AppState>()((set) => ({
     useAppStore.getState().refresh();
   },
 
-  addRecord: (rec) => {
-    insertRecord(getDb(), { ...rec, id: newRecordId() });
+  addRecord: (rec, banner) => {
+    const id = newRecordId();
+    insertRecord(getDb(), { ...rec, id });
     useAppStore.getState().refresh();
+    if (banner !== undefined) {
+      clearSavedTimer();
+      savedTimer = setTimeout(() => {
+        savedTimer = null;
+        useAppStore.setState({ savedBanner: null });
+      }, SAVED_BANNER_MS);
+      set({
+        savedBanner: {
+          recordId: id,
+          typeId: rec.typeId,
+          typeName: banner.typeName,
+          valueText: banner.valueText,
+        },
+      });
+    }
+  },
+
+  dismissSavedBanner: () => {
+    clearSavedTimer();
+    set({ savedBanner: null });
+  },
+
+  undoLastSaved: () => {
+    const banner = useAppStore.getState().savedBanner;
+    if (banner === null) return;
+    clearSavedTimer();
+    try {
+      softDeleteRecord(getDb(), banner.recordId);
+      set({ savedBanner: null });
+      useAppStore.getState().loadTimeline();
+      useAppStore.getState().refresh();
+    } catch (e) {
+      set({ error: errorMessage(e) });
+    }
   },
 
   stopOngoing: () => {

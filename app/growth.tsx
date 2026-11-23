@@ -54,6 +54,17 @@ const TABS: ReadonlyArray<{ key: string; indicator: Indicator }> = [
   { key: 'head', indicator: 'head_circumference_for_age' },
 ];
 
+/**
+ * 指标 → 记录类型 id（每行「编辑」按钮要跳 /record/{typeId}?recordId=…）。
+ * 与 src/components/growthModel.ts 的 INDICATOR_BY_TYPE 互逆；写在本页是因为
+ * 那个映射是私有常量，这里只需要「编辑跳转」这一件事。
+ */
+const TYPE_BY_INDICATOR: Readonly<Record<Indicator, string>> = {
+  weight_for_age: 'weight',
+  height_for_age: 'height',
+  head_circumference_for_age: 'head_circumference',
+};
+
 export default function GrowthScreen() {
   const { tokens } = useTokens();
   const insets = useSafeAreaInsets();
@@ -255,18 +266,31 @@ export default function GrowthScreen() {
             {history.rows.map((row) => {
               const isSelected = row.recordId === selectedId;
               return (
-                <Pressable
+                <View
                   key={row.recordId}
-                  testID={`growth-history-row-${row.recordId}`}
-                  onPress={() => setSelectedId(row.recordId)}
-                  accessibilityLabel={`${row.dateKey}，${headlineText(row)}`}
                   style={[
                     styles.historyRow,
                     { backgroundColor: tokens.surface, borderColor: isSelected ? tokens.primary : tokens.border },
                   ]}>
-                  <Text style={[styles.historyDate, { color: tokens.textSecondary }]}>{row.dateKey}</Text>
-                  <Text style={[styles.historyValue, { color: tokens.textPrimary }]}>{headlineText(row)}</Text>
-                </Pressable>
+                  <Pressable
+                    testID={`growth-history-row-${row.recordId}`}
+                    onPress={() => setSelectedId(row.recordId)}
+                    accessibilityLabel={`${row.dateKey}，${headlineText(row)}`}
+                    style={styles.historyRowMain}>
+                    <Text style={[styles.historyDate, { color: tokens.textSecondary }]}>{row.dateKey}</Text>
+                    <Text style={[styles.historyValue, { color: tokens.textPrimary }]}>{headlineText(row)}</Text>
+                  </Pressable>
+                  {/* 每行右侧的「编辑」：直接进编辑表单改这次测量（录错了不用先去时间轴找） */}
+                  <Pressable
+                    testID={`growth-history-edit-${row.recordId}`}
+                    onPress={() =>
+                      router.push(`/record/${TYPE_BY_INDICATOR[row.indicator]}?recordId=${row.recordId}`)
+                    }
+                    accessibilityLabel={`编辑 ${row.dateKey} 的测量`}
+                    style={styles.historyEditBtn}>
+                    <Text style={[styles.historyEditText, { color: tokens.primaryText }]}>编辑</Text>
+                  </Pressable>
+                </View>
               );
             })}
             {history.hiddenCount > 0 && (
@@ -401,13 +425,32 @@ const styles = StyleSheet.create({
   historyRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
+    gap: spacing.xs,
     minHeight: 48,
     borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: spacing.md,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.xs,
+  },
+  historyRowMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
     paddingVertical: spacing.sm,
+    minHeight: 44,
+  },
+  historyEditBtn: {
+    // 44dp 热区（DESIGN.md §4）：视觉上只是一个文字按钮，热区靠 min 尺寸保证
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  historyEditText: {
+    fontSize: fontSize.sm,
+    fontWeight: fontWeight.semibold,
   },
   historyDate: {
     fontSize: fontSize.sm,

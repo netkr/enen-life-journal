@@ -93,6 +93,15 @@ export default function AllActivitiesScreen() {
                         单位 {t.unit}
                       </Text>
                     )}
+                    {/* 右上角小按钮：进入该项目的记录列表（点方块本身仍是新增记录，
+                        冒烟测试 [11c] 依赖这一点）。热区 44×44dp。 */}
+                    <Pressable
+                      testID={`activity-list-${t.id}`}
+                      onPress={() => router.push(`/records/${t.id}`)}
+                      accessibilityLabel={`${t.name}的记录列表`}
+                      style={styles.listBtn}>
+                      <MaterialCommunityIcons name="format-list-bulleted" size={20} color={g.deep} />
+                    </Pressable>
                   </Pressable>
                 );
               })}
@@ -165,5 +174,15 @@ const styles = StyleSheet.create({
   },
   tileUnit: {
     fontSize: fontSize.xs,
+  },
+  listBtn: {
+    // 方块右上角的「记录列表」按钮：视觉 44×44dp（满足 DESIGN.md §4 的热区下限）
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

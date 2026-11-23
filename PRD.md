@@ -300,6 +300,13 @@
 - 生长曲线页「测量历史」超过 10 条时，底部「查看全部」跳到本时间轴（`app/timeline.tsx` 既有页面，结构本轮未改）；点历史某行等价于点图上测量点（复用同一 `selectedId`）。
 - 今日概览的睡眠文案补口径：大于 0 但不足 1 分钟显示「<1分」，等于 0 仍显示「0分」（`src/logic/overview.ts` 的 `formatSleepText`，单测 `tests/overview.test.ts` 覆盖 0 秒 / 10 秒 / 60 秒）。
 
+**实施状态（2026-11-23 第三轮：历史记录的修改 / 删除入口）**
+
+- 编辑表单本来就能改全部字段并软删，但唯一入口是「首页 → 全部记录 → 展开某天 → 点某条」，路径太深。本轮新增**单项目记录列表** `app/records/[typeId].tsx`（`type-records-screen`）：按本地自然日分组倒序、首屏 200 条 + 「加载更多」，点一行进编辑表单，长按一行弹「删除这条记录？」确认后软删并显示撤销条（复用时间轴同一套 store 软删 / 撤销与 `src/components/UndoBar.tsx`）。数据走 `queries.listRecordsByType` / `countRecordsByType`（分页参数校验 + 负例单测 `tests/typeRecordsDb.test.ts`），分组与文案在 `src/logic/typeRecords.ts`（`tests/typeRecords.test.ts`）。
+- 入口：首页卡片主体（`card-{id}-open`）、全部活动方块右上角 44dp 按钮（`activity-list-{id}`）、生长曲线历史行「编辑」（`growth-history-edit-{recordId}`）；时间轴保持默认收起，收起时每天多一行提示「点开查看明细，可修改或删除」。
+- 新增保存后首页底部提示条 `saved-bar`（修改 / 撤销，5 秒自动消失，不拦截下层点击）；编辑表单标题带日期时间，删除前二次确认。
+- 结构细节与热区见 `docs/DESIGN.md` §6.7。
+
 ---
 
 ### 4.5 成长记录与生长曲线（WHO 2006）

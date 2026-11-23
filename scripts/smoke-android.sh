@@ -1409,6 +1409,28 @@ if ! assert_testid_exists "$ui_xml" record-form; then
   exit 1
 fi
 tap_testid record-delete
+# 2026-11-23：删除前加了二次确认框（防误删）。这里只补「点删除确认」这一步的
+# 定位——删掉的断言一条不少，undo-bar 仍在 5 秒窗口内断言（计时从确认删除算起）。
+sleep 1
+if ! fresh_dump; then
+  exit 1
+fi
+del_confirm_line="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -F 'text="删除"' | head -1 || true)"
+if [ -z "$del_confirm_line" ]; then
+  echo "FAIL: 删除确认框的「删除」按钮（text=\"删除\"）未出现" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+del_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$del_confirm_line")"
+if [ -z "$del_bounds" ]; then
+  echo "FAIL: 删除确认按钮没有可解析的 bounds: $del_confirm_line" >&2
+  exit 1
+fi
+read -r dcx1 dcy1 dcx2 dcy2 <<<"$del_bounds"
+del_x=$(( (dcx1 + dcx2) / 2 ))
+del_y=$(( (dcy1 + dcy2) / 2 ))
+echo "      tapping 删除 (confirm) at ($del_x, $del_y) ..."
+"$adb_bin" -s "$serial" shell input tap "$del_x" "$del_y"
 # NO sleep: the undo bar auto-dismisses 5s after the delete — the dump must
 # land inside that window (uiautomator waits for idle on its own).
 if ! fresh_dump; then
@@ -2838,6 +2860,337 @@ if ! assert_testid_exists "$ui_xml" home-hero; then
 fi
 echo "      vaccines-back -> home: OK"
 
+# --- [11j/13] history-edit entries (2026-11-23: 修改 / 删除任意一条历史记录) ---
+# 入口验证（只新增断言，不改动任何既有断言）：
+#  - 首页卡片主体（card-<id>-open）→ 单项目记录列表（点一行改、长按删）；
+#  - 时间轴日卡收起时的提示行（day-hint-<date>）；
+#  - 生长曲线历史行的「编辑」（growth-history-edit-<recordId>）；
+#  - 新增保存后的底部提示条（saved-bar / saved-edit / saved-undo）。
+# 本步会新增 1 条 30 ml 配方奶：它排在 [11e]/[11e3] 的记录计数断言之后，
+# 不会改变任何既有计数的期望值。
+echo "[11j/13] history-edit entries: card-open -> /records/formula ..."
+# 回到首页顶部（[11i] 结束时已在顶部，这里再保证一次）
+scroll_home_to_top || { dump_fail_summary "$ui_xml"; exit 1; }
+open_coords="$(scroll_until_visible card-formula-open)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r open_x open_y <<<"$open_coords"
+echo "      tapping card-formula-open at ($open_x, $open_y) ..."
+"$adb_bin" -s "$serial" shell input tap "$open_x" "$open_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" type-records-screen; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_text "$ui_xml" type-records-title 配方奶记录; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+rec_row_count="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -oE 'resource-id="type-rec-[a-z0-9-]+"' | sort -u | grep -c . || true)"
+if [ "$rec_row_count" -lt 1 ]; then
+  echo "FAIL: 单项目记录列表没有任何 type-rec-<id> 行" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      type-records-screen + title 配方奶记录 + $rec_row_count rows: OK"
+
+# 证据截图 1/5：从首页卡片进入的单项目记录列表
+shot_type_list="$OUT_DIR/edit-type-list.png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-typelist.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-typelist.png "$shot_type_list" >/dev/null
+echo "      type-records list evidence: $shot_type_list"
+
+# 长按第一行 → 删除确认框（只验证弹框出现，取消后列表不变）
+first_rec_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'resource-id="type-rec-[a-z0-9-]+"' | head -1)"
+first_rec_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$first_rec_node")"
+if [ -z "$first_rec_bounds" ]; then
+  echo "FAIL: 第一行 type-rec- 没有可解析的 bounds: $first_rec_node" >&2
+  exit 1
+fi
+read -r frx1 fry1 frx2 fry2 <<<"$first_rec_bounds"
+fr_x=$(( (frx1 + frx2) / 2 ))
+fr_y=$(( (fry1 + fry2) / 2 ))
+echo "      long-pressing the first row at ($fr_x, $fr_y) ..."
+"$adb_bin" -s "$serial" shell input swipe "$fr_x" "$fr_y" "$fr_x" "$fr_y" 900
+sleep 1
+if ! fresh_dump; then
+  exit 1
+fi
+if ! printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -qF 'text="删除这条记录？"'; then
+  echo "FAIL: 长按一行后没有出现删除确认框（text=\"删除这条记录？\"）" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      long-press confirm dialog up: OK"
+
+# 证据截图 2/5：长按后的删除确认框
+shot_longpress="$OUT_DIR/edit-longpress-delete.png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-longpress.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-longpress.png "$shot_longpress" >/dev/null
+echo "      long-press confirm evidence: $shot_longpress"
+
+# 取消：列表与记录都不变
+cancel_line="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -F 'text="取消"' | head -1 || true)"
+cancel_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$cancel_line")"
+if [ -z "$cancel_bounds" ]; then
+  echo "FAIL: 删除确认框没有「取消」按钮: $ui_xml" >&2
+  exit 1
+fi
+read -r cx1 cy1 cx2 cy2 <<<"$cancel_bounds"
+"$adb_bin" -s "$serial" shell input tap "$(( (cx1 + cx2) / 2 ))" "$(( (cy1 + cy2) / 2 ))"
+sleep 1
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" type-records-screen; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+rec_row_count_after_cancel="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -oE 'resource-id="type-rec-[a-z0-9-]+"' | sort -u | grep -c . || true)"
+if [ "$rec_row_count_after_cancel" -ne "$rec_row_count" ]; then
+  echo "FAIL: 取消删除后行数从 $rec_row_count 变成 $rec_row_count_after_cancel（列表被误改）" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      cancel keeps the list unchanged ($rec_row_count rows): OK"
+
+# 点一行 → 编辑表单（标题为「编辑…」）
+first_rec_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'resource-id="type-rec-[a-z0-9-]+"' | head -1)"
+first_rec_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$first_rec_node")"
+read -r frx1 fry1 frx2 fry2 <<<"$first_rec_bounds"
+"$adb_bin" -s "$serial" shell input tap "$(( (frx1 + frx2) / 2 ))" "$(( (fry1 + fry2) / 2 ))"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" record-form; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_text "$ui_xml" record-title 编辑; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      row tap opens the edit form (record-title contains 编辑): OK"
+if ! tap_testid record-cancel; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" type-records-screen; then
+  echo "FAIL: 取消编辑后没有回到单项目记录列表" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! tap_testid type-records-back; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+scroll_home_to_top || { dump_fail_summary "$ui_xml"; exit 1; }
+if ! assert_testid_exists "$ui_xml" home-hero; then
+  echo "FAIL: type-records-back 没有回到首页" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      back on home: OK"
+
+# 时间轴：收起状态下每天卡片下方有提示行「点开查看明细，可修改或删除」
+tl_coords="$(scroll_until_visible home-timeline-link)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r tl_x tl_y <<<"$tl_coords"
+"$adb_bin" -s "$serial" shell input tap "$tl_x" "$tl_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" timeline-screen; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" "day-hint-$today_ymd"; then
+  echo "FAIL: 时间轴 today 日卡收起时没有提示行 day-hint-$today_ymd" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_text "$ui_xml" "day-hint-$today_ymd" 可修改或删除; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      timeline collapsed hint day-hint-$today_ymd (可修改或删除): OK"
+# 证据截图 3/5：时间轴上的提示行
+shot_hint="$OUT_DIR/edit-timeline-hint.png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-hint.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-hint.png "$shot_hint" >/dev/null
+echo "      timeline hint evidence: $shot_hint"
+if ! tap_testid timeline-back; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+scroll_home_to_top || { dump_fail_summary "$ui_xml"; exit 1; }
+
+# 生长曲线：测量历史每行右侧有「编辑」按钮
+gr_coords="$(scroll_until_visible home-growth-link)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r gr_x gr_y <<<"$gr_coords"
+"$adb_bin" -s "$serial" shell input tap "$gr_x" "$gr_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" growth-screen; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+edit_coords="$(scroll_until_visible 'growth-history-edit-.*')" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r ge_x ge_y <<<"$edit_coords"
+echo "      growth-history-edit visible at ($ge_x, $ge_y): OK"
+# 证据截图 4/5：生长历史行的编辑按钮
+shot_growth_edit="$OUT_DIR/edit-growth-edit.png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-growthedit.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-growthedit.png "$shot_growth_edit" >/dev/null
+echo "      growth history edit evidence: $shot_growth_edit"
+if ! tap_testid growth-back; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+scroll_home_to_top || { dump_fail_summary "$ui_xml"; exit 1; }
+
+# 「已记录」提示条：新增 30 ml 配方奶 → 保存 → 底部提示条（5 秒窗口内断言 + 截图）
+add_coords="$(scroll_until_visible card-formula-add)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r ad_x ad_y <<<"$add_coords"
+"$adb_bin" -s "$serial" shell input tap "$ad_x" "$ad_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" record-form; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+tap_testid field-amount
+sleep 1
+"$adb_bin" -s "$serial" shell input text 30
+sleep 1
+if ! hide_ime_or_fail; then
+  exit 1
+fi
+if ! fresh_dump; then
+  exit 1
+fi
+tap_testid record-save
+# 先 dump 再截图：一次 dump 实测约 3 秒，提示条只有 5 秒——先 dump 才能保证
+# 断言落在窗口内；截图紧随其后（仍在窗口内），顺序反过来断言就贴到边缘了。
+sleep 0.7
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" saved-bar; then
+  echo "FAIL: 新增记录保存后没有出现底部提示条 saved-bar" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_text "$ui_xml" saved-bar-text 已记录; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" saved-edit; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" saved-undo; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+# 证据截图 5/5：保存后底部的「已记录」提示条（5 秒内）
+shot_saved="$OUT_DIR/edit-saved-bar.png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-savedbar.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-savedbar.png "$shot_saved" >/dev/null
+echo "      saved-bar / saved-edit / saved-undo present after saving: OK ($shot_saved)"
+# 记下 saved-edit 的中心坐标：下面第二段要在这个 5 秒窗口里点击，来不及再 dump 一次
+sd_coords="$(center_of "$ui_xml" saved-edit)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r sd_x sd_y <<<"$sd_coords"
+echo "      saved-edit center captured at ($sd_x, $sd_y) ..."
+
+# 5 秒自动消失（提示条自身的计时器在 store 里；6 秒后必须不在 dump 里）
+sleep 6
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_absent "$ui_xml" saved-bar; then
+  echo "FAIL: saved-bar 在 5 秒窗口过后仍然存在（自动消失失效）" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      saved-bar auto-dismissed after the 5s window: OK"
+
+# 第二段：再存一条，保存后**立刻**点 saved-edit。
+# 提示条只有 5 秒，而一次 uiautomator dump 实测约 3 秒——保存后再 dump 再点会
+# 卡在窗口边缘（首跑实测：tap 落在提示条消失后露出的卡片上）。所以这里不再
+# 第二次 dump：直接复用上面同一个提示条的 dump 坐标（提示条布局与文案长度
+# 一致，位置同一），仍然全部来自 dump 解析，没有任何硬编码像素。
+add_coords="$(scroll_until_visible card-formula-add)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r ad_x ad_y <<<"$add_coords"
+"$adb_bin" -s "$serial" shell input tap "$ad_x" "$ad_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+tap_testid field-amount
+sleep 1
+"$adb_bin" -s "$serial" shell input text 40
+sleep 1
+if ! hide_ime_or_fail; then
+  exit 1
+fi
+if ! fresh_dump; then
+  exit 1
+fi
+tap_testid record-save
+sleep 1
+echo "      tapping saved-edit at ($sd_x, $sd_y) (coords parsed from the first saved-bar dump) ..."
+"$adb_bin" -s "$serial" shell input tap "$sd_x" "$sd_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" record-form; then
+  echo "FAIL: saved-edit 没有打开编辑表单（提示条可能已超时消失）" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_text "$ui_xml" record-title 编辑; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! tap_testid record-cancel; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_absent "$ui_xml" saved-bar; then
+  echo "FAIL: 点「修改」后 saved-bar 仍然存在（应已消失）" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      saved-edit -> edit form, saved-bar dismissed: OK"
+
 # --- [12/13] crash / ANR check in logcat (snapshot before exit) ---
 # Pattern is intentionally narrower than 'FATAL|AndroidRuntime|ANR|Force finishing':
 #  - our own adb shell tools (uiautomator/am/dumpsys) emit benign D/I 'AndroidRuntime'
@@ -2864,4 +3217,4 @@ if [ -n "$fail_reason" ]; then
   exit 1
 fi
 
-echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/import/post-import-ongoing-bar-absent/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text)/search(entry->screen + initial guide + count '共 0 条' + zzzsmoke no-hit empty state + clear->guide + back)/vaccines(title+summary+disclaimer+source, $vaccine_row_count dose rows, back->home) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, post-import mine re-read: $mine_guard_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, search: initial '$search_count_text' + guide + ASCII 'zzzsmoke' -> no-hit empty state, vaccines page: $vaccine_row_count dose rows visible, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about/search/vaccines), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / ${shot_search_init:-<none>} / ${shot_search_empty:-<none>} / $shot_vaccines / $shot"
+echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/import/post-import-ongoing-bar-absent/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text)/search(entry->screen + initial guide + count '共 0 条' + zzzsmoke no-hit empty state + clear->guide + back)/vaccines(title+summary+disclaimer+source, $vaccine_row_count dose rows, back->home)/history-edit(card-open type-records-screen + $rec_row_count rows + long-press confirm + cancel + row->edit + timeline day-hint + growth-history-edit + saved-bar/saved-edit) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete(confirm)/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, post-import mine re-read: $mine_guard_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, search: initial '$search_count_text' + guide + ASCII 'zzzsmoke' -> no-hit empty state, vaccines page: $vaccine_row_count dose rows visible, history-edit: type-records list $rec_row_count rows (long-press confirm 删除这条记录？ + cancel unchanged), saved-bar after 30 ml, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about/search/vaccines), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / ${shot_search_init:-<none>} / ${shot_search_empty:-<none>} / $shot_vaccines / $shot_type_list / $shot_longpress / $shot_hint / $shot_growth_edit / $shot_saved / $shot"

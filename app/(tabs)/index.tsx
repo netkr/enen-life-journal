@@ -20,6 +20,7 @@ import { ScrollView, StyleSheet, Text, Pressable, View } from 'react-native';
 
 import { ActivityCard } from '../../src/components/ActivityCard.tsx';
 import { OngoingBar } from '../../src/components/OngoingBar.tsx';
+import { SavedBar } from '../../src/components/SavedBar.tsx';
 import { TodayOverview } from '../../src/components/TodayOverview.tsx';
 import { ageTextFor } from '../../src/logic/age.ts';
 import { groupHomeTypes } from '../../src/logic/groups.ts';
@@ -70,9 +71,10 @@ export default function HomeScreen() {
   }
 
   return (
-    <ScrollView
-      style={[styles.container, { backgroundColor: tokens.bg }]}
-      contentContainerStyle={styles.content}>
+    <View style={styles.screen}>
+      <ScrollView
+        style={[styles.container, { backgroundColor: tokens.bg }]}
+        contentContainerStyle={styles.content}>
       <Pressable testID="home-hero" onPress={() => router.push('/profile')}>
         <LinearGradient
           colors={[tokens.hero.gradStart, tokens.hero.gradEnd]}
@@ -144,11 +146,17 @@ export default function HomeScreen() {
           </Pressable>
         ))}
       </View>
-    </ScrollView>
+      </ScrollView>
+      {/* 新增记录成功后的底部提示条（可修改 / 撤销，5 秒自动消失） */}
+      <SavedBar />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+  },
   container: {
     flex: 1,
   },

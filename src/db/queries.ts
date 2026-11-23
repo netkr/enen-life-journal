@@ -279,6 +279,51 @@ export function listRecordsBetween(db: Db, fromMs: number, toMs: number): Record
   );
 }
 
+/* ----------------------- 单项目记录列表（2026-11-23） ----------------------- */
+
+/**
+ * 单项目记录分页参数的校验（导出给调用方与单测）。
+ * 非法（非整数 / 负数）直接抛错，绝不静默绑成 SQLite 的「LIMIT -1 = 无上限」——
+ * 那会让「只渲染最近 200 条」的保护悄悄失效。
+ */
+export function assertPageArgs(limit: number, offset: number): void {
+  if (!Number.isInteger(limit) || limit <= 0) {
+    throw new Error(`分页 limit 必须是正整数（收到 ${String(limit)}）`);
+  }
+  if (!Number.isInteger(offset) || offset < 0) {
+    throw new Error(`分页 offset 必须是非负整数（收到 ${String(offset)}）`);
+  }
+}
+
+/**
+ * 某项目的未软删记录，started_at 倒序（同毫秒按 created_at 倒序），
+ * 分页取 [offset, offset + limit)。
+ *
+ * 不 JOIN activity_type：项目被软删后，它的历史记录仍要能在这个列表里打开
+ * （与时间轴 listRecordsBetween 的口径一致）。
+ */
+export function listRecordsByType(
+  db: Db,
+  typeId: string,
+  limit: number,
+  offset: number,
+): RecordRow[] {
+  assertPageArgs(limit, offset);
+  return db.all<RecordRow>(
+    'SELECT * FROM record WHERE type_id = ? AND is_deleted = 0 ORDER BY started_at DESC, created_at DESC LIMIT ? OFFSET ?',
+    [typeId, limit, offset],
+  );
+}
+
+/** 某项目未软删记录的总条数（判断「加载更多」是否还有下一页） */
+export function countRecordsByType(db: Db, typeId: string): number {
+  const row = db.get<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM record WHERE type_id = ? AND is_deleted = 0',
+    [typeId],
+  );
+  return row?.n ?? 0;
+}
+
 /* ----------------------------- 搜索（PRD §4.8） ----------------------------- */
 
 /** 搜索条件（页面输入框的原样文本；归一化与转义由 logic/search.ts 负责） */

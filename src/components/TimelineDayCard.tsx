@@ -122,6 +122,13 @@ export function TimelineDayCard({
         <Text testID={`day-summary-${dateKey}`} style={[styles.summary, { color: tokens.textSecondary }]}>
           {summaryText}
         </Text>
+        {/* 收起时的操作提示（很淡）：告诉用户明细可以点开，并且能改能删——
+            之前入口太深、没有任何提示，用户找不到编辑入口（2026-11-23）。 */}
+        {!expanded && (
+          <Text testID={`day-hint-${dateKey}`} style={[styles.hint, { color: tokens.textMuted }]}>
+            点开查看明细，可修改或删除
+          </Text>
+        )}
       </Pressable>
 
       {expanded && (
@@ -170,6 +177,10 @@ const styles = StyleSheet.create({
   summary: {
     fontSize: fontSize.md,
     lineHeight: fontSize.md + 6,
+  },
+  hint: {
+    fontSize: fontSize.xs,
+    lineHeight: fontSize.xs + 4,
   },
   details: {
     marginTop: spacing.sm,
