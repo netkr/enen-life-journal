@@ -37,7 +37,12 @@ import {
 import { DetailField } from '../../src/components/RecordFormFields.tsx';
 import { detailLabel, parseInputSchema } from '../../src/components/recordSchema.ts';
 import { getDb } from '../../src/db/expoAdapter.ts';
-import { getActivityType, getRecordById, updateRecord } from '../../src/db/queries.ts';
+import {
+  getActivityType,
+  getActivityTypeIncludingDeleted,
+  getRecordById,
+  updateRecord,
+} from '../../src/db/queries.ts';
 import type { ActivityTypeRow, RecordRow } from '../../src/db/types.ts';
 import { fmtNum, formatClock } from '../../src/logic/format.ts';
 import {
@@ -120,11 +125,16 @@ export default function RecordModal() {
   // 带 recordId 查询参数即编辑模式
   const isEdit = recordId !== undefined;
 
-  // 路由参数在弹窗生命周期内不变；DB 初始化已由根布局保证，这里同步读一次
+  // 路由参数在弹窗生命周期内不变；DB 初始化已由根布局保证，这里同步读一次。
+  // 编辑 / 查看历史记录时允许类型已被删除（项目管理软删后记录仍要能打开）；
+  // **新增**记录仍然拒绝已删除的项目（getActivityType 过滤 is_deleted=0）。
   const [type] = useState<ActivityTypeRow | null>(() => {
     if (typeId === undefined) return null;
     try {
-      return getActivityType(getDb(), typeId);
+      const db = getDb();
+      return isEdit
+        ? getActivityTypeIncludingDeleted(db, typeId)
+        : getActivityType(db, typeId);
     } catch {
       return null;
     }

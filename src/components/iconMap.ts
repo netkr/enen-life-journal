@@ -29,6 +29,10 @@ const ICON_BY_KEY: Readonly<Record<string, IconName>> = {
   height: 'ruler',
   weight: 'scale-bathroom',
   head_circumference: 'face-man-outline',
+  // 项目管理（2026-11-23）：新建项目可选的预设图标（src/logic/activityTypes.ts
+  // 的 PRESET_ICON_KEYS）。图标名必须真实存在，拼错会被 tsc 的字形表联合类型拦下。
+  heart: 'heart-outline',
+  star: 'star-outline',
 };
 
 /** iconKey → 图标名；未知 / 空值回退 dots-horizontal */

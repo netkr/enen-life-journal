@@ -61,15 +61,24 @@ export interface SeedDb {
   run(sql: string, params?: readonly unknown[]): void;
 }
 
+/**
+ * 内置活动类型的插入语句。
+ *
+ * `ON CONFLICT(id) DO NOTHING` 是**升级对账**的关键（PRD §4.2「升级对账规则」）：
+ * 版本升级再跑种子时，已存在的内置项（尤其是用户删过 / 改过的 `user_modified=1`
+ * 项）**不得被复活或覆盖**——用户改过名 / 隐藏过 / 删过的意图优先于内置默认值。
+ * 新版本新增的内置项 id 不存在，才会被插入。seed.ts 与 migrations 都不做 UPDATE。
+ */
 const INSERT_SQL = `INSERT INTO activity_type (
   id, name, group_key, icon_key, color_key, metric_kind, unit, input_schema,
   sort_order, show_on_home, is_builtin, is_enabled, user_modified, is_deleted,
   created_at, updated_at
 ) VALUES (
   ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 0, 0, ?, ?
-)`;
+) ON CONFLICT(id) DO NOTHING`;
 
-/** 插入全部内置活动类型；时间戳用 now（缺省取当前时间），is_builtin=1、启用、未软删 */
+/** 插入全部内置活动类型；时间戳用 now（缺省取当前时间），is_builtin=1、启用、未软删。
+ *  已存在的 id 跳过（不覆盖用户改动，见上面的对账说明）。 */
 export function insertBuiltinActivityTypes(db: SeedDb, now: number = Date.now()): void {
   for (const t of BUILTIN_ACTIVITY_TYPES) {
     db.run(INSERT_SQL, [

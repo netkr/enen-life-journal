@@ -55,6 +55,26 @@ function inRange(ms: number, fromMs: number, toMs: number): boolean {
   return ms >= fromMs && ms < toMs;
 }
 
+/** 概览卡的一栏（2026-11-23 项目管理：项目被删除时对应栏隐藏） */
+export type OverviewColumn = 'milk' | 'sleep' | 'diaper';
+
+/**
+ * 按「未删除的项目」决定概览卡显示哪几栏：
+ * - 奶量栏 = formula 或 breastmilk_bottle 至少一个还在；
+ * - 睡眠栏 = sleep 还在；
+ * - 换尿布栏 = diaper 还在。
+ * 返回顺序固定为 奶量 → 睡眠 → 换尿布（与 UI 一致）；一栏都不剩时返回空数组，
+ * 由调用方整卡隐藏。布局上各栏 `flex: 1`，所以「剩下的栏平分宽度」是自然结果。
+ */
+export function visibleOverviewColumns(liveTypeIds: ReadonlyArray<string>): OverviewColumn[] {
+  const live = new Set(liveTypeIds);
+  const out: OverviewColumn[] = [];
+  if (MILK_TYPE_IDS.some((id) => live.has(id))) out.push('milk');
+  if (live.has('sleep')) out.push('sleep');
+  if (live.has('diaper')) out.push('diaper');
+  return out;
+}
+
 /**
  * 计算今日概览。
  *

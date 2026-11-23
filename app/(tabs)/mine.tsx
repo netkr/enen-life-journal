@@ -92,6 +92,14 @@ export default function MineScreen() {
         <Text style={[styles.linkText, { color: tokens.primaryText }]}>关于（版本 / 隐私 / 免责声明）</Text>
       </Pressable>
 
+      {/* 项目管理入口（2026-11-23）：新增 / 删除 / 恢复 / 首页显示 */}
+      <Pressable
+        testID="mine-activity-types-link"
+        style={[styles.linkRow, { backgroundColor: tokens.surface, borderColor: tokens.border }]}
+        onPress={() => router.push('/activity-types')}>
+        <Text style={[styles.linkText, { color: tokens.primaryText }]}>项目管理（新增 / 删除 / 首页显示）</Text>
+      </Pressable>
+
       {/* 疫苗计划入口（PRD §4.6 / D5）：2026 年版国家免疫规划程序表 */}
       <Pressable
         testID="mine-vaccines-link"

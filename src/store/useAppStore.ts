@@ -13,18 +13,24 @@ import {
   getOngoingRecord,
   getTypeSummaries,
   getAllSettings,
+  insertCustomActivityType,
   insertRecord,
   listActivityTypes,
+  listAllActivityTypes,
   listGrowthMeasurements,
   listOverviewRecords,
   listRecordsBetween,
   listVaccineRecords,
+  restoreActivityType,
   restoreRecord,
   saveBabyProfile,
+  setActivityTypeShowOnHome,
   setSetting,
+  softDeleteActivityType,
   softDeleteRecord,
   updateRecord,
   type BabyProfile,
+  type NewActivityTypeInput,
   type NewRecordInput,
   type TypeSummary,
 } from '../db/queries.ts';
@@ -84,6 +90,11 @@ export interface AppState {
   ongoing: RecordRow | null;
   /** 今日概览（首页三栏卡）：奶量 / 睡眠 / 换尿布，口径见 src/logic/overview.ts */
   overview: OverviewResult;
+  /**
+   * 全部**未删除**活动类型的 id（含未启用）。今日概览按它决定隐藏哪些栏，
+   * 疫苗页按它判断 `vaccine` 项目是否已被删除（2026-11-23 项目管理）。
+   */
+  liveTypeIds: string[];
   /** init / refresh 失败时的错误信息 */
   error: string | null;
   /** 启动时调用：加载档案 + 首页类型 + 汇总 + 进行中 */
@@ -118,6 +129,14 @@ export interface AppState {
   vaccineRecords: RecordRow[];
   /** 进入疫苗计划页时调用：重读宝宝档案 + 疫苗记录（不做缓存；在档案页改生日/性别返回后即为最新） */
   loadVaccines: () => void;
+  /** 项目管理：新建一个自定义活动类型（写库 + refresh()） */
+  addActivityType: (input: NewActivityTypeInput) => void;
+  /** 项目管理：软删一个活动类型（内置项同时置 user_modified=1；绝不 DELETE） */
+  deleteActivityType: (id: string) => void;
+  /** 项目管理：恢复一个已删除的活动类型 */
+  restoreActivityType: (id: string) => void;
+  /** 项目管理：切换「首页显示」（内置项同时置 user_modified=1） */
+  setTypeShowOnHome: (id: string, show: boolean) => void;
   /** 用户设置（M5a）：init 从 settings 表加载；写入后立即生效并持久化 */
   settings: AppSettings;
   /** 设置深色模式：写库 + 立即更新内存（界面即时切换） */
@@ -162,7 +181,7 @@ function newRecordId(): string {
 /** 从库读取首页所需的一屏数据（同步查询） */
 function loadFromDb(): Pick<
   AppState,
-  'baby' | 'homeTypes' | 'summaries' | 'ongoing' | 'overview'
+  'baby' | 'homeTypes' | 'summaries' | 'ongoing' | 'overview' | 'liveTypeIds'
 > {
   const db = getDb();
   const baby = getBabyProfile(db);
@@ -171,12 +190,15 @@ function loadFromDb(): Pick<
   // 与 getTypeSummaries 同一「今天」口径：本地自然日 [今天零点, 明天零点)
   const offsetMinutes = -new Date(nowMs).getTimezoneOffset();
   const { fromMs, toMs } = localDayRange(nowMs, offsetMinutes);
+  // 未删除的类型 id（含未启用）：概览分栏与疫苗页据此判断项目是否还在
+  const liveTypeIds = listActivityTypes(db, { enabledOnly: false }).map((t) => t.id);
   return {
     baby,
     homeTypes,
     summaries: getTypeSummaries(db, homeTypes, nowMs),
     ongoing: getOngoingRecord(db),
     overview: computeOverview(listOverviewRecords(db, fromMs, toMs), nowMs, offsetMinutes),
+    liveTypeIds,
   };
 }
 
@@ -187,6 +209,7 @@ export const useAppStore = create<AppState>()((set) => ({
   summaries: [],
   ongoing: null,
   overview: { milkMl: 0, sleepMs: 0, diaperCount: 0 },
+  liveTypeIds: [],
   timelineTypes: [],
   timelineDays: [],
   undoId: null,
@@ -259,9 +282,10 @@ export const useAppStore = create<AppState>()((set) => ({
 
   loadTimeline: () => {
     try {
-      // 名称/图标取自全部未软删类型（含未启用：时间轴要能显示历史记录的类型名）
+      // 名称/图标取自全部类型（含未启用与**已删除**：项目被删后，它的历史记录
+      // 仍要能显示类型名并可点开编辑——2026-11-23 项目管理）
       const db = getDb();
-      const timelineTypes = listActivityTypes(db, { enabledOnly: false });
+      const timelineTypes = listAllActivityTypes(db);
       const records = listRecordsBetween(db, 0, Number.MAX_SAFE_INTEGER);
       // SQL 已按 started_at 倒序：顺序遍历即得到「日期倒序、日内倒序」的分组
       const timelineDays: TimelineDay[] = [];
@@ -329,6 +353,46 @@ export const useAppStore = create<AppState>()((set) => ({
     } catch (e) {
       set({ error: errorMessage(e) });
     }
+  },
+
+  addActivityType: (input) => {
+    try {
+      insertCustomActivityType(getDb(), input);
+    } catch (e) {
+      set({ error: errorMessage(e) });
+      return;
+    }
+    useAppStore.getState().refresh();
+  },
+
+  deleteActivityType: (id) => {
+    try {
+      softDeleteActivityType(getDb(), id);
+    } catch (e) {
+      set({ error: errorMessage(e) });
+      return;
+    }
+    useAppStore.getState().refresh();
+  },
+
+  restoreActivityType: (id) => {
+    try {
+      restoreActivityType(getDb(), id);
+    } catch (e) {
+      set({ error: errorMessage(e) });
+      return;
+    }
+    useAppStore.getState().refresh();
+  },
+
+  setTypeShowOnHome: (id, show) => {
+    try {
+      setActivityTypeShowOnHome(getDb(), id, show);
+    } catch (e) {
+      set({ error: errorMessage(e) });
+      return;
+    }
+    useAppStore.getState().refresh();
   },
 
   setThemeMode: (mode) => {

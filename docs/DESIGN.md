@@ -2,7 +2,7 @@
 
 > 本文按 `frontend-aesthetics` 技能第 4 步输出（token 提案表 + 验收清单），内容与代码一致、可复核。
 > 权威实现：`src/theme/tokens.ts`；对比度守卫：`tests/contrast.test.ts`；色彩角色守卫：`tests/themeRoles.test.ts`。
-> 最后核对：2026-11-22（第二轮：生长曲线最新值/历史、疫苗按月龄分组、全部活动网格）。
+> 最后核对：2026-11-23（第三轮：录入表单的时间选择、项目管理页）。
 
 ## 1. 风格定位
 
@@ -163,6 +163,27 @@
 3. **选择器**：Android 命令式 API `DateTimePickerAndroid.open`，先日期后时间；
    任一步取消则不改动当前值。颜色一律走 token（不用系统主题外的自定义色）。
 4. 校验失败在表单尾部以 `record-error`（`danger` 色）呈现，不写库、不关闭弹窗。
+
+## 6.6 项目管理页（2026-11-23，对应 `app/activity-types.tsx`）
+
+1. **顶部**：返回（`activity-types-back`，hitSlop 补偿）+ 标题「项目管理」（`activity-types-title`）。
+2. **新增卡**（`activity-type-add`，surface 底 + 发丝边框 + `radius.xl`）：名称输入
+   （`type-add-name`，44dp 高）、记录方式胶囊（次数 / 时长 / 数值 / 文字，`type-add-kind-*`）、
+   单位输入（仅数值方式，`type-add-unit`）、分组胶囊（`type-add-group-*`，7 个内置分组，
+   名称来自 `src/logic/groups.ts`）、图标网格（`type-add-icon-*`，12 个预设图标，
+   选中态用当前分组色的 tint 底 + deep 描边）、提交按钮（`type-add-submit`，primary 填充）。
+   **颜色跟随分组**（`groupColor` 的 tint / deep），不提供自选颜色——对比度守卫继续成立。
+3. **分组列表**：按 `group_key` 分组，组顺序 = 组内最小 `sort_order`（与首页一致）；
+   组标题 13px `textSecondary`。每行（`type-row-${id}`，圆角 `radius.xl`、surface 底 +
+   发丝边框、最小高 56dp）= 40dp 分组色圆底图标 + 名称（16px semibold）+ 「首页显示」开关
+   （`type-toggle-home-${id}`，轨道色 sunken / primary）+ 删除（`type-delete-${id}`，
+   `danger` 文字，44dp 热区）。
+4. **已删除区**：底部折叠按钮（`type-deleted-toggle`，文案「已删除的项目（N）」），
+   展开后（`type-deleted-list`）每行带「恢复」（`type-restore-${id}`，`primaryText` 文字）。
+5. **删除确认**用系统 `Alert`（不新增组件），文案说明「历史记录会保留，可在时间轴查看」。
+6. 对比度：本页只使用既有 token（surface / border / textPrimary / textSecondary /
+   textMuted / primaryText / danger / primary 填充 / group.*），没有引入新色值，
+   现有 118 对守卫不变。
 
 ## 7. 本次不做
 

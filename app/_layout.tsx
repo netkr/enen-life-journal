@@ -112,6 +112,8 @@ export default function RootLayout() {
         <Stack.Screen name="search" options={{ headerShown: false }} />
         {/* 关于（M5b）：版本 / 隐私 / 免责声明 / 数据来源 / 开源许可，页面自绘头部 */}
         <Stack.Screen name="about" options={{ headerShown: false }} />
+        {/* 项目管理（2026-11-23）：新增 / 删除 / 恢复 / 首页显示，页面自绘头部 */}
+        <Stack.Screen name="activity-types" options={{ headerShown: false }} />
       </Stack>
       {coveringForOnboarding && (
         <View

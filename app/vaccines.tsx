@@ -47,6 +47,10 @@ export default function VaccinesScreen() {
   const baby = useAppStore((s) => s.baby);
   const vaccineRecords = useAppStore((s) => s.vaccineRecords);
   const loadVaccines = useAppStore((s) => s.loadVaccines);
+  // 项目管理（2026-11-23）：「疫苗接种」项目被删除后，「记录」按钮置灰并给出恢复提示。
+  // 计划表本身仍显示（历史记录与参考日期不受影响）。
+  const liveTypeIds = useAppStore((s) => s.liveTypeIds);
+  const vaccineTypeDeleted = !liveTypeIds.includes('vaccine');
 
   useFocusEffect(
     useCallback(() => {
@@ -183,6 +187,16 @@ export default function VaccinesScreen() {
           </View>
         )}
 
+        {vaccineTypeDeleted && (
+          <View
+            testID="vaccines-type-deleted"
+            style={[styles.notice, { borderColor: tokens.border, backgroundColor: tokens.surface }]}>
+            <Text style={[styles.noticeText, { color: tokens.textSecondary }]}>
+              疫苗接种项目已删除，可在项目管理中恢复
+            </Text>
+          </View>
+        )}
+
         {groups.map((group) => (
           <View key={group.ageMonths}>
             <Text
@@ -216,13 +230,26 @@ export default function VaccinesScreen() {
                     <Text style={[styles.badge, { color: statusColor(view) }]}>{describeStatus(view)}</Text>
                     <Pressable
                       testID={`vaccine-record-${view.id}`}
+                      disabled={vaccineTypeDeleted}
                       onPress={() =>
                         router.push(
                           `/record/vaccine?vaccineName=${encodeURIComponent(view.name)}&doseNumber=${view.doseNumber}`,
                         )
                       }
-                      style={[styles.recordBtn, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-                      <Text style={[styles.recordBtnText, { color: tokens.textPrimary }]}>记录</Text>
+                      style={[
+                        styles.recordBtn,
+                        {
+                          backgroundColor: vaccineTypeDeleted ? tokens.sunken : tokens.surface,
+                          borderColor: tokens.border,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.recordBtnText,
+                          { color: vaccineTypeDeleted ? tokens.textMuted : tokens.textPrimary },
+                        ]}>
+                        记录
+                      </Text>
                     </Pressable>
                   </View>
                 </View>

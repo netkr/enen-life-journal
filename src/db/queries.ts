@@ -322,6 +322,105 @@ export function getActivityType(db: Db, id: string): ActivityTypeRow | null {
   );
 }
 
+/**
+ * 按 id 读取活动类型，**包含已软删的**（2026-11-23 项目管理）。
+ * 只给「编辑 / 查看历史记录」用：项目被删除后，它的历史记录仍要能打开编辑，
+ * 表单需要类型定义（名称 / 单位 / input_schema / metric_kind）。
+ * **新增记录**必须继续用 getActivityType（拒绝已删除项目）。
+ */
+export function getActivityTypeIncludingDeleted(db: Db, id: string): ActivityTypeRow | null {
+  return db.get<ActivityTypeRow>('SELECT * FROM activity_type WHERE id = ?', [id]) ?? null;
+}
+
+/**
+ * 全部活动类型（含未启用与已软删），sort_order 升序。
+ * - 项目管理页要列出「已删除」区（恢复入口）；
+ * - 时间轴用它解析类型名/图标——项目被删后历史记录仍需显示名字。
+ */
+export function listAllActivityTypes(db: Db): ActivityTypeRow[] {
+  return db.all<ActivityTypeRow>('SELECT * FROM activity_type ORDER BY sort_order ASC');
+}
+
+/* ------------------------ 项目管理（2026-11-23） ------------------------ */
+
+/** 新建活动类型的输入（颜色跟随分组，由调用方按 groupColor 渲染，不入库色值） */
+export interface NewActivityTypeInput {
+  id: string;
+  name: string;
+  groupKey: string;
+  iconKey: string;
+  /** 分组色键（与 group_key 一致，仅作展示语义保留） */
+  colorKey: string;
+  metricKind: string;
+  unit: string | null;
+  sortOrder: number;
+  showOnHome: 0 | 1;
+}
+
+/** 插入一个用户新建的活动类型（is_builtin=0、启用、未软删、user_modified=0） */
+export function insertCustomActivityType(db: Db, input: NewActivityTypeInput): void {
+  const now = Date.now();
+  db.run(
+    `INSERT INTO activity_type (
+      id, name, group_key, icon_key, color_key, metric_kind, unit, input_schema,
+      sort_order, show_on_home, is_builtin, is_enabled, user_modified, is_deleted,
+      created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, 1, 0, 0, ?, ?)`,
+    [
+      input.id,
+      input.name,
+      input.groupKey,
+      input.iconKey,
+      input.colorKey,
+      input.metricKind,
+      input.unit,
+      input.sortOrder,
+      input.showOnHome,
+      now,
+      now,
+    ],
+  );
+}
+
+/**
+ * 软删活动类型（UPDATE is_deleted = 1，本仓库不使用 DELETE）。
+ * 内置项目同时置 user_modified = 1：标记「用户动过」，升级种子不会把它复活
+ * （seed.ts 的 INSERT ... ON CONFLICT DO NOTHING）。历史记录不受影响。
+ */
+export function softDeleteActivityType(db: Db, id: string): void {
+  db.run(
+    `UPDATE activity_type SET
+       is_deleted = 1,
+       user_modified = CASE WHEN is_builtin = 1 THEN 1 ELSE user_modified END,
+       updated_at = ?
+     WHERE id = ?`,
+    [Date.now(), id],
+  );
+}
+
+/** 恢复软删的活动类型（is_deleted = 0）；保留 user_modified 标记 */
+export function restoreActivityType(db: Db, id: string): void {
+  db.run('UPDATE activity_type SET is_deleted = 0, updated_at = ? WHERE id = ?', [
+    Date.now(),
+    id,
+  ]);
+}
+
+/**
+ * 首页显示开关（show_on_home）。内置项目同时置 user_modified = 1：
+ * 用户改过「首页显示」后，升级逻辑不得用内置默认值覆盖。
+ */
+export function setActivityTypeShowOnHome(db: Db, id: string, show: boolean): void {
+  db.run(
+    `UPDATE activity_type SET
+       show_on_home = ?,
+       user_modified = CASE WHEN is_builtin = 1 THEN 1 ELSE user_modified END,
+       updated_at = ?
+     WHERE id = ?`,
+    [show ? 1 : 0, Date.now(), id],
+  );
+}
+
 /** 单个活动类型的首页统计摘要 */
 export interface TypeSummary {
   typeId: string;
