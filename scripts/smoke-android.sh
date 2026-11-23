@@ -592,7 +592,12 @@ fi
 # on-device proof that the migration (v1) and the 23-row seed really ran
 # against real expo-sqlite.
 echo "[7/13] 我的 tab: db-user-version v1 + db-activity-types 23 ..."
-mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*我的' | head -1)"
+# 底栏 tab 的 content-desc 形如 "<图标字形>, 我的" / "<图标字形>, 首页"（实测）。
+# 2026-11-23：定位从子串 `[^"]*我的` / `[^"]*首页` 收紧为 `[^"]*, 我的` /
+# `[^"]*, 首页`（后缀锚定）——「我的」页新增的「项目管理（…首页显示）」入口
+# content-desc 里也含「首页」，子串匹配会先命中它而点错页面（实测：冒烟在
+# [8] 落到了项目管理页）。只改定位方式，断言与流程不变。
+mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 我的"' | head -1)"
 if [ -z "$mine_node" ]; then
   echo "FAIL: 我的 tab node not found in dump" >&2
   dump_fail_summary "$ui_xml"
@@ -641,7 +646,7 @@ fi
 echo "      db-record-count '$mine_record_text' parsed (base=$mine_record_base): OK"
 
 # switch back to the 首页 tab and re-dump, so the home steps parse fresh bounds
-home_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*首页' | head -1)"
+home_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 首页"' | head -1)"
 if [ -z "$home_node" ]; then
   echo "FAIL: 首页 tab node not found in dump" >&2
   dump_fail_summary "$ui_xml"
@@ -1885,7 +1890,7 @@ echo "      expected JSON record count: $expected_export_records (mine base $min
 if ! fresh_dump; then
   exit 1
 fi
-mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*我的' | head -1 || true)"
+mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 我的"' | head -1 || true)"
 if [ -z "$mine_node" ]; then
   echo "FAIL: 我的 tab node not found in dump" >&2
   dump_fail_summary "$ui_xml"
@@ -2138,7 +2143,7 @@ sleep 2
 if ! fresh_dump; then
   exit 1
 fi
-home_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*首页' | head -1 || true)"
+home_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 首页"' | head -1 || true)"
 if [ -z "$home_node" ]; then
   echo "FAIL: 首页 tab node not found after the import" >&2
   dump_fail_summary "$ui_xml"
@@ -2161,7 +2166,7 @@ fi
 echo "      ongoing-bar absent on home after import: OK"
 
 # back to the mine tab for [11f] (which no longer leaves /data itself)
-mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*我的' | head -1 || true)"
+mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 我的"' | head -1 || true)"
 if [ -z "$mine_node" ]; then
   echo "FAIL: 我的 tab node not found after the post-import home assert" >&2
   dump_fail_summary "$ui_xml"
@@ -2331,7 +2336,7 @@ sleep 2
 if ! fresh_dump; then
   exit 1
 fi
-home_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*首页' | head -1 || true)"
+home_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 首页"' | head -1 || true)"
 if [ -z "$home_node" ]; then
   echo "FAIL: 首页 tab node not found after leaving settings" >&2
   dump_fail_summary "$ui_xml"
@@ -2387,7 +2392,7 @@ sleep 3
 if ! fresh_dump; then
   exit 1
 fi
-mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*我的' | head -1 || true)"
+mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 我的"' | head -1 || true)"
 if [ -z "$mine_node" ]; then
   echo "FAIL: 我的 tab node not found after timeline-back (timeformat step)" >&2
   dump_fail_summary "$ui_xml"
@@ -2416,7 +2421,7 @@ sleep 2
 if ! fresh_dump; then
   exit 1
 fi
-home_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*首页' | head -1 || true)"
+home_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 首页"' | head -1 || true)"
 if [ -z "$home_node" ]; then
   echo "FAIL: 首页 tab node not found after the 24h switch" >&2
   dump_fail_summary "$ui_xml"
@@ -2464,7 +2469,7 @@ sleep 3
 if ! fresh_dump; then
   exit 1
 fi
-mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*我的' | head -1 || true)"
+mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 我的"' | head -1 || true)"
 if [ -n "$mine_node" ]; then
   mine_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$mine_node")"
   read -r tap_x1 tap_y1 tap_x2 tap_y2 <<<"$mine_bounds"
@@ -2583,7 +2588,7 @@ echo "      about-back -> mine tab: OK"
 # debounce (300ms) then the empty state 没有匹配的记录 must appear. Chinese
 # keyword matching is covered by tests/search.test.ts (not automatable here).
 echo "[11h/13] search: home tab -> search-entry -> empty guide -> zzzsmoke no-hit ..."
-home_node2="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*首页' | head -1)"
+home_node2="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 首页"' | head -1)"
 if [ -z "$home_node2" ]; then
   echo "FAIL: 首页 tab node not found in dump" >&2
   dump_fail_summary "$ui_xml"
