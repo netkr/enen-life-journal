@@ -18,7 +18,6 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -29,6 +28,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ConfirmDialog } from '../src/components/ConfirmDialog.tsx';
 import { iconNameFor } from '../src/components/iconMap.ts';
 import { getDb } from '../src/db/expoAdapter.ts';
 import { listAllActivityTypes } from '../src/db/queries.ts';
@@ -58,6 +58,8 @@ export default function ActivityTypesScreen() {
 
   const [types, setTypes] = useState<ActivityTypeRow[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // 删除确认框待删项目（null = 关闭）；确认框是自绘 Modal（danger 按钮）
+  const [pendingDelete, setPendingDelete] = useState<ActivityTypeRow | null>(null);
 
   /** 从库重读全部类型（含已删除）；页面聚焦与每次写操作后调用 */
   const reload = useCallback(() => {
@@ -136,21 +138,15 @@ export default function ActivityTypesScreen() {
   };
 
   const confirmDelete = (type: ActivityTypeRow) => {
-    Alert.alert(
-      `删除「${type.name}」`,
-      '删除后历史记录会保留，可在时间轴查看；之后也能在「已删除的项目」里恢复。',
-      [
-        { text: '取消', style: 'cancel' },
-        {
-          text: '删除',
-          style: 'destructive',
-          onPress: () => {
-            deleteActivityType(type.id);
-            reload();
-          },
-        },
-      ],
-    );
+    setPendingDelete(type);
+  };
+
+  const doDelete = () => {
+    const type = pendingDelete;
+    setPendingDelete(null);
+    if (type === null) return;
+    deleteActivityType(type.id);
+    reload();
   };
 
   const goBack = () => {
@@ -406,6 +402,15 @@ export default function ActivityTypesScreen() {
           </View>
         )}
       </ScrollView>
+
+      {/* 删除项目确认：自绘 Modal（danger 描边 / 文字），系统返回键 = 取消 */}
+      <ConfirmDialog
+        visible={pendingDelete !== null}
+        title={pendingDelete === null ? '' : `删除「${pendingDelete.name}」`}
+        message="删除后历史记录会保留，可在时间轴查看；之后也能在「已删除的项目」里恢复。"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={doDelete}
+      />
     </View>
   );
 }

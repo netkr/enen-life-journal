@@ -14,9 +14,18 @@
 
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { useMemo } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { LinearGradient } from 'expo-linear-gradient';
-import { ScrollView, StyleSheet, Text, Pressable, View } from 'react-native';
+import {
+  ScrollView,
+  StyleSheet,
+  Text,
+  Pressable,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActivityCard } from '../../src/components/ActivityCard.tsx';
 import { OngoingBar } from '../../src/components/OngoingBar.tsx';
@@ -51,10 +60,22 @@ function todayLocal(): string {
 
 export default function HomeScreen() {
   const { tokens } = useTokens();
+  const insets = useSafeAreaInsets();
   const baby = useAppStore((s) => s.baby);
   const storeError = useAppStore((s) => s.error);
   const homeTypes = useAppStore((s) => s.homeTypes);
   const summaries = useAppStore((s) => s.summaries);
+
+  // 头区实际高度（onLayout 量，不写死 padding 之和）：滚动超过它之后，
+  // 分组小标题会滑进状态栏条 → 用遮挡条盖住（见下方 statusBarCover）
+  const heroHeightRef = useRef(0);
+  const [scrolledPastHero, setScrolledPastHero] = useState(false);
+
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const past = e.nativeEvent.contentOffset.y > heroHeightRef.current;
+    // 只在跨过阈值时 setState，避免每帧重渲染（不做动画）
+    setScrolledPastHero((prev) => (prev === past ? prev : past));
+  };
 
   const summaryById = useMemo(() => new Map(summaries.map((s) => [s.typeId, s])), [summaries]);
   // 按分组呈现：组顺序 = 组内最小 sort_order（纯逻辑 + 单测 tests/groups.test.ts）
@@ -74,8 +95,15 @@ export default function HomeScreen() {
     <View style={styles.screen}>
       <ScrollView
         style={[styles.container, { backgroundColor: tokens.bg }]}
-        contentContainerStyle={styles.content}>
-      <Pressable testID="home-hero" onPress={() => router.push('/profile')}>
+        contentContainerStyle={styles.content}
+        scrollEventThrottle={16}
+        onScroll={onScroll}>
+      <Pressable
+        testID="home-hero"
+        onPress={() => router.push('/profile')}
+        onLayout={(e) => {
+          heroHeightRef.current = e.nativeEvent.layout.height;
+        }}>
         <LinearGradient
           colors={[tokens.hero.gradStart, tokens.hero.gradEnd]}
           start={{ x: 0, y: 0.5 }}
@@ -147,6 +175,16 @@ export default function HomeScreen() {
         ))}
       </View>
       </ScrollView>
+      {/* 状态栏遮挡条：头区渐变 edge-to-edge 顶到屏幕顶端，下滑后分组小标题会
+          压在状态栏时间上。滚过头区高度后盖一条高度 = insets.top、底色 tokens.bg、
+          不接收触摸的条；未滚动时不渲染，头区观感不变（不改头区布局高度） */}
+      {scrolledPastHero && insets.top > 0 && (
+        <View
+          testID="statusbar-cover"
+          pointerEvents="none"
+          style={[styles.statusBarCover, { height: insets.top, backgroundColor: tokens.bg }]}
+        />
+      )}
       {/* 新增记录成功后的底部提示条（可修改 / 撤销，5 秒自动消失） */}
       <SavedBar />
     </View>
@@ -156,6 +194,13 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
+  },
+  /** 状态栏遮挡条：绝对定位贴顶，只在滚过头区后渲染（pointerEvents none） */
+  statusBarCover: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
   },
   container: {
     flex: 1,

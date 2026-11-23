@@ -10,7 +10,7 @@
  */
 
 import type { ActivityTypeRow, RecordRow } from '../db/types.ts';
-import { lastValueText } from './format.ts';
+import { formatClock, lastValueText } from './format.ts';
 import { localDayKey } from './recordTime.ts';
 
 /** 单项目记录列表首屏条数：睡眠有 600 多条，不能一次全部渲染 */
@@ -83,6 +83,48 @@ export function groupRecordsByDay(
 /** 一行的关键值（复用 format.ts：时长 / 数量 / 次数 / 文本类型的首个 detail 值） */
 export function recordValueText(type: ActivityTypeRow, record: RecordRow): string {
   return lastValueText(type, record);
+}
+
+/**
+ * 记录行的次要行文案（2026-11-23 修：瞬时记录不再显示「结束 HH:MM」）。
+ *
+ * 旧实现只看 `ended_at !== null`，而配方奶 / 换尿布这类**瞬时记录**保存时
+ * `ended_at === started_at`（见 app/record/[typeId].tsx 的 onSave 注释），于是每行
+ * 都多出一条「结束 14:11」——和主行的 HH:mm 完全相同，纯噪音。
+ *
+ * 现行口径：
+ * - 仅 `metric_kind === 'duration'` 的**真实时长**记录显示结束时间，
+ *   且要求 `ended_at !== null && ended_at !== started_at`；
+ *   跨本地零点时写「次日 HH:MM」（与录入表单 field-end-hint 同一措辞）；
+ * - 时长记录进行中（`ended_at === null`）写「进行中」；
+ * - 备注（去首尾空格后非空）照常拼在末尾，用「 · 」分隔。
+ *
+ * 纯函数（不引 RN / Expo），单测 tests/typeRecords.test.ts。
+ */
+export function recordSubLineText(
+  type: ActivityTypeRow,
+  record: RecordRow,
+  clockFormat: '12' | '24',
+  offsetMinutes: number,
+): string {
+  const parts: string[] = [];
+  if (type.metric_kind === 'duration') {
+    if (record.ended_at === null) {
+      parts.push('进行中');
+    } else if (record.ended_at !== record.started_at) {
+      const clock = formatClock(record.ended_at, clockFormat);
+      // 与 src/logic/recordTime.ts 的 formatEndLabel 同一口径：
+      // 结束时刻落在「开始日的次日」才写「次日」，否则就是当天结束
+      const crossDay =
+        localDayKey(record.ended_at, offsetMinutes) ===
+        localDayKey(record.started_at + 86_400_000, offsetMinutes);
+      parts.push(crossDay ? `次日 ${clock}` : `结束 ${clock}`);
+    }
+  }
+  if (record.note !== null && record.note.trim() !== '') {
+    parts.push(record.note.trim());
+  }
+  return parts.join(' · ');
 }
 
 /** 是否还有下一页（已加载条数 < 总条数） */

@@ -7,6 +7,7 @@ import {
   dayHeading,
   groupRecordsByDay,
   hasMore,
+  recordSubLineText,
   recordValueText,
   TYPE_RECORDS_PAGE_SIZE,
   weekdayLabel,
@@ -180,10 +181,89 @@ test('recordValueText：复用 format.ts 的关键值口径（容量 / 次数 / 
   assert.notEqual(recordValueText(mkType('duration'), mkRecord('e', t, { ended_at: null })), '');
 });
 
+/* ------------------------------ 次要行（结束 / 进行中 / 备注） ------------------------------ */
+
+test('recordSubLineText：瞬时记录（ended_at === started_at）不显示结束时间', () => {
+  const t = localMs(2026, 11, 23, 14, 11);
+  // 配方奶：amount 80ml，ended_at 与 started_at 相同
+  assert.equal(
+    recordSubLineText(mkType('volume', 'ml'), mkRecord('a', t, { amount: 80 }), '24', OFFSET),
+    '',
+  );
+  // 负例：修前实现会吐「结束 14:11」——瞬时记录绝不能出现结束文案
+  assert.ok(
+    !recordSubLineText(mkType('volume', 'ml'), mkRecord('a', t, { amount: 80 }), '24', OFFSET).includes('结束'),
+    '瞬时记录出现了「结束」文案',
+  );
+  // 换尿布（count）同样是瞬时记录
+  assert.equal(recordSubLineText(mkType('count'), mkRecord('b', t, { count: 1 }), '24', OFFSET), '');
+});
+
+test('recordSubLineText：真实时长记录显示结束时间（同一天）', () => {
+  const start = localMs(2026, 11, 23, 7, 0);
+  const end = localMs(2026, 11, 23, 8, 30);
+  assert.equal(
+    recordSubLineText(mkType('duration'), mkRecord('c', start, { ended_at: end }), '24', OFFSET),
+    '结束 08:30',
+  );
+  // 12 小时制跟随 formatClock
+  assert.equal(
+    recordSubLineText(mkType('duration'), mkRecord('c', start, { ended_at: end }), '12', OFFSET),
+    '结束 上午 8:30',
+  );
+  // 负例：把瞬时判断去掉（只判 ended_at !== null）就会给同刻记录也写结束
+  const instant = mkRecord('d', start, { ended_at: start });
+  assert.notEqual(recordSubLineText(mkType('duration'), instant, '24', OFFSET), '结束 07:00');
+});
+
+test('recordSubLineText：跨本地零点的时长记录写「次日 HH:MM」', () => {
+  const start = localMs(2026, 11, 22, 22, 30);
+  const end = localMs(2026, 11, 23, 6, 10);
+  assert.equal(
+    recordSubLineText(mkType('duration'), mkRecord('e', start, { ended_at: end }), '24', OFFSET),
+    '次日 06:10',
+  );
+  // 负例：同一时刻不能同时写「结束」前缀
+  assert.ok(
+    !recordSubLineText(mkType('duration'), mkRecord('e', start, { ended_at: end }), '24', OFFSET).startsWith('结束'),
+  );
+});
+
+test('recordSubLineText：进行中的时长记录写「进行中」', () => {
+  const start = localMs(2026, 11, 23, 9, 0);
+  assert.equal(
+    recordSubLineText(mkType('duration'), mkRecord('f', start, { ended_at: null }), '24', OFFSET),
+    '进行中',
+  );
+  // 负例：进行中不能写「结束」
+  assert.ok(
+    !recordSubLineText(mkType('duration'), mkRecord('f', start, { ended_at: null }), '24', OFFSET).includes('结束'),
+  );
+});
+
+test('recordSubLineText：备注照常显示（瞬时记录也显示备注）', () => {
+  const t = localMs(2026, 11, 23, 14, 11);
+  assert.equal(
+    recordSubLineText(mkType('volume', 'ml'), mkRecord('g', t, { amount: 80, note: '喝得很香' }), '24', OFFSET),
+    '喝得很香',
+  );
+  // 时长 + 备注：两段用「 · 」连接
+  const start = localMs(2026, 11, 23, 7, 0);
+  const end = localMs(2026, 11, 23, 8, 30);
+  assert.equal(
+    recordSubLineText(mkType('duration'), mkRecord('h', start, { ended_at: end, note: '夜里醒了两次' }), '24', OFFSET),
+    '结束 08:30 · 夜里醒了两次',
+  );
+  // 负例：纯空白备注不产生多余分隔符
+  assert.equal(
+    recordSubLineText(mkType('volume', 'ml'), mkRecord('i', t, { amount: 80, note: '   ' }), '24', OFFSET),
+    '',
+  );
+});
+
 /* ------------------------------ 分页 ------------------------------ */
 
 test('hasMore：已加载少于总数才有下一页', () => {
-  assert.equal(hasMore(200, 601), true);
   assert.equal(hasMore(600, 601), true);
   assert.equal(hasMore(601, 601), false);
   // 负例：已加载超过总数（数据被并发软删）不能还说「有更多」

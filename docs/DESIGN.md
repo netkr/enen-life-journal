@@ -2,7 +2,7 @@
 
 > 本文按 `frontend-aesthetics` 技能第 4 步输出（token 提案表 + 验收清单），内容与代码一致、可复核。
 > 权威实现：`src/theme/tokens.ts`；对比度守卫：`tests/contrast.test.ts`；色彩角色守卫：`tests/themeRoles.test.ts`。
-> 最后核对：2026-11-23（第三轮：录入表单的时间选择、项目管理页）。
+> 最后核对：2026-11-23（第四轮：瞬时记录次要行、删除确认弹窗、首页状态栏遮挡条）。
 
 ## 1. 风格定位
 
@@ -180,7 +180,8 @@
    `danger` 文字，44dp 热区）。
 4. **已删除区**：底部折叠按钮（`type-deleted-toggle`，文案「已删除的项目（N）」），
    展开后（`type-deleted-list`）每行带「恢复」（`type-restore-${id}`，`primaryText` 文字）。
-5. **删除确认**用系统 `Alert`（不新增组件），文案说明「历史记录会保留，可在时间轴查看」。
+5. **删除确认**用自绘 `ConfirmDialog`（§6.8：Android 系统 Alert 无法给按钮上色），
+   文案说明「历史记录会保留，可在时间轴查看」。
 6. 对比度：本页只使用既有 token（surface / border / textPrimary / textSecondary /
    textMuted / primaryText / danger / primary 填充 / group.*），没有引入新色值，
    现有 118 对守卫不变。
@@ -192,9 +193,9 @@
    每天一个小标题（`type-day-{YYYY-MM-DD}`：今天 / 昨天 / M月D日 周X）。
    每行（`type-rec-{id}`，surface 底 + 发丝边框 + `radius.lg`，最小高 52dp）=
    `HH:mm`（tabular-nums）+ 关键值（复用 `format.ts` 的 `lastValueText`），
-   结束时间与备注为 12px `textSecondary` 小字。点一行进编辑表单，长按弹系统 Alert
-   「删除这条记录？」→ 软删 + 撤销条（`undo-bar` / `undo-button`，与时间轴共用
-   `src/components/UndoBar.tsx`，逻辑在 store）。首屏 200 条
+   结束时间与备注为 12px `textSecondary` 小字（口径见下方第 6 条：瞬时记录不显示结束）。点一行进编辑表单，
+   长按弹自绘确认弹窗（§6.8）「删除这条记录？」→ 软删 + 撤销条（`undo-bar` / `undo-button`，
+   与时间轴共用 `src/components/UndoBar.tsx`，逻辑在 store）。首屏 200 条
    （`TYPE_RECORDS_PAGE_SIZE`），底部「加载更多」按 offset 追加；空状态「还没有记录」。
 2. **入口**：首页卡片主体（`card-{id}-open`）→ 列表；全部活动方块右上角 44dp
    图标按钮（`activity-list-{id}`）→ 列表（点方块本身仍是新增记录）；生长曲线
@@ -203,9 +204,53 @@
 3. **保存后提示条**（`saved-bar`）：新增记录保存成功回到首页后出现在底部导航栏上方，
    「修改」（`saved-edit`）/「撤销」（`saved-undo`），5 秒自动消失；外层与条内都是
    `pointerEvents="box-none"`，只有两个按钮接收触摸，不拦截下层点击。
-4. 编辑表单标题「编辑{项目名} · M月D日 HH:mm」；「删除这条记录」前加系统 Alert 确认框。
+4. 编辑表单标题「编辑{项目名} · M月D日 HH:mm」；「删除这条记录」前加自绘确认弹窗（§6.8）。
 5. 本页只用既有 token（surface / border / textPrimary / textSecondary / textMuted /
    primaryText / danger / primary 填充 / group.*），对比度守卫 118 对不变。
+6. **行次要行文案（2026-11-23 修）**：纯函数 `recordSubLineText`
+   （`src/logic/typeRecords.ts`，单测 `tests/typeRecords.test.ts`）——
+   只有 `metric_kind === 'duration'` 且 `ended_at !== null && ended_at !== started_at`
+   才显示结束时间（跨本地零点写「次日 HH:MM」，与录入表单 `field-end-hint` 同措辞）；
+   进行中（`ended_at === null`）写「进行中」；备注去首尾空格后非空才拼在末尾。
+   **瞬时记录**（配方奶 / 换尿布等，保存时 `ended_at === started_at`）不再出现
+   「结束 14:11」这类与主行 HH:mm 重复的噪音。
+
+## 6.8 删除确认弹窗（2026-11-23，对应 `src/components/ConfirmDialog.tsx`）
+
+**动机**：Android 系统 `Alert` 的按钮无法上色（`style: 'destructive'` 只对 iOS 生效），
+「删除」与「取消」同为系统默认色，危险操作没有视觉区分。改用 RN 自带 `Modal` 自绘
+（**不新增依赖、不引入 UI 组件库**）。
+
+1. **结构**：半透明遮罩（`rgba(0,0,0,0.45)`，两套主题共用，不承载文字故不设对比度门槛）
+   + surface 底卡片（`radius.xl`、发丝边框、`maxWidth: 340`）+ 标题 18px bold `textPrimary`
+   + 说明 14px `textSecondary`（空串时不渲染）+ 两个等宽按钮。
+2. **按钮**：
+   - 「取消」= 幽灵按钮：透明底 + 发丝 `border` 描边 + `textPrimary` 文字；
+   - 「删除」= `danger` 文字 + `danger` 发丝描边（幽灵危险按钮）。**不用** `tokens.primary`：
+     primary 是填充 / 图形色，文字语义一律 `danger`（`tests/themeRoles.test.ts` 守卫）。
+   - 两者 `minHeight: 48`（Android 推荐热区）、`radius.xl`、`fontSize.lg` semibold。
+3. **交互**：系统返回键 = 取消（`onRequestClose`）；`visible=false` 时不渲染节点、不拦截触摸。
+4. **适用范围**：记录编辑页 `record-delete`、单项目列表长按删除、项目管理页删除项目。
+   **非删除类** Alert（如「已有进行中记录」「确认导入备份」）不动——它们不是危险确认。
+5. **冒烟兼容**：`scripts/smoke-android.sh` 按 `text="删除这条记录？"` / `text="删除"` /
+   `text="取消"` 定位，标题与按钮文案必须保持原文；按钮另有 testID
+   `confirm-ok` / `confirm-cancel`，卡片 `confirm-dialog`。
+
+## 6.9 首页状态栏遮挡条（2026-11-23，对应 `app/(tabs)/index.tsx`）
+
+**问题**：首页头区渐变 edge-to-edge 顶到屏幕顶端；下滑后分组小标题会滑进状态栏条，
+压在系统时间上（浅色底上尤其明显）。
+
+**修法**：`onLayout` 量出头区实际高度（不写死 padding 之和），`onScroll` 记
+`contentOffset.y > heroHeight` 的布尔状态（只在跨阈值时 `setState`，**不做动画**）。
+超过后渲染一条**贴顶悬浮（`position: 'absolute'`, `top: 0`）、高度 = `insets.top`、背景 `tokens.bg`、
+`pointerEvents="none"`** 的遮挡条（testID `statusbar-cover`）。未滚动时不渲染，
+头区观感不变；**不改头区布局高度**（冒烟 `hero_at_top` 依赖 `home-hero` bounds）。
+
+**其他页面已核查（2026-11-23）**：records 列表 / timeline / vaccines / growth /
+all-activities / activity-types / search / data / settings / about / mine / profile 的
+顶栏都在 `ScrollView` **之外**，且容器带 `paddingTop: insets.top + spacing.md`
+（mine / profile 无 ScrollView），滚动内容不会进入状态栏条 —— 无同类问题，未改。
 
 ## 7. 本次不做
 
@@ -224,3 +269,10 @@
 6. 今日概览口径 —— `npm test`（tests/overview.test.ts：正常合计 / 跨零点裁剪 / 进行中 / 排除 water·pump / 无记录为 0 / 时间倒置负例 / 睡眠不足 1 分钟显示「<1分」）。
 7. 生长曲线百分位措辞 —— `npm test`（tests/growthSummary.test.ts：正常值 / 无测量点 / 百分位 null / 四舍五入边界 <P1·>P99 / 历史倒序与 10 条上限）。
 8. 疫苗按月龄分组标题 —— `npm test`（tests/vaccineSchedule.test.ts：0 / 1 / 12 / 18 / 24 / 48 / 72 / 156 与 162）。
+9. 单项目列表次要行 —— `npm test`（tests/typeRecords.test.ts 的 `recordSubLineText`：
+   瞬时记录不出现「结束」（负例断言 `!includes('结束')`）/ 真实时长显示结束 /
+   跨零点「次日 HH:MM」/ 进行中「进行中」/ 备注照常且空白备注不产生分隔符）。
+10. 删除确认弹窗「删除」按钮为 `danger` 语义色、无 `color: tokens.primary` ——
+    `npm test`（themeRoles.test.ts 扫描 src/components/ConfirmDialog.tsx，纳入 >20 文件防空转）。
+11. 首页状态栏遮挡条 —— 模拟器冒烟 `scripts/smoke-android.sh` 各页 status-bar guard +
+    截图 `smoke-out/fix-statusbar-scrolled.png`（滚动后分组小标题不再压在状态栏）。

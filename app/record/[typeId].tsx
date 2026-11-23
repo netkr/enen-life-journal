@@ -26,7 +26,6 @@ import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -35,6 +34,7 @@ import {
   View,
 } from 'react-native';
 
+import { ConfirmDialog } from '../../src/components/ConfirmDialog.tsx';
 import { DetailField } from '../../src/components/RecordFormFields.tsx';
 import { detailLabel, parseInputSchema } from '../../src/components/recordSchema.ts';
 import { getDb } from '../../src/db/expoAdapter.ts';
@@ -214,6 +214,8 @@ export default function RecordModal() {
   });
   const [note, setNote] = useState(() => existing?.note ?? '');
   const [error, setError] = useState<string | null>(null);
+  // 删除确认框（自绘 Modal：Android 上 danger 按钮才有颜色）
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   /** 结束时间当前解析出的绝对毫秒（选择器 > 文本兜底），用于「次日 HH:MM」提示与保存 */
   const resolvedEndMs = useMemo(() => {
@@ -255,19 +257,16 @@ export default function RecordModal() {
   const onDelete = () => {
     if (recordId === undefined) return;
     // 删除前二次确认（2026-11-23）：误删防护；确认后仍走软删 + 5 秒撤销窗口
-    Alert.alert('删除这条记录？', '删除后 5 秒内可以撤销。', [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '删除',
-        style: 'destructive',
-        onPress: () => {
-          // 软删（is_deleted=1，绝不 DELETE）+ 开启 5 秒撤销窗口 → 返回上一页
-          deleteRecord(recordId);
-          if (router.canDismiss()) router.back();
-          else router.replace('/');
-        },
-      },
-    ]);
+    setConfirmDelete(true);
+  };
+
+  const confirmDeleteRecord = () => {
+    setConfirmDelete(false);
+    if (recordId === undefined) return;
+    // 软删（is_deleted=1，绝不 DELETE）+ 开启 5 秒撤销窗口 → 返回上一页
+    deleteRecord(recordId);
+    if (router.canDismiss()) router.back();
+    else router.replace('/');
   };
 
   const onSave = () => {
@@ -544,6 +543,15 @@ export default function RecordModal() {
           )}
         </View>
       </ScrollView>
+
+      {/* 删除确认：自绘 Modal（danger 描边 / 文字），系统返回键 = 取消 */}
+      <ConfirmDialog
+        visible={confirmDelete}
+        title="删除这条记录？"
+        message="删除后 5 秒内可以撤销。"
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={confirmDeleteRecord}
+      />
     </View>
   );
 }

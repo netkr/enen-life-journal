@@ -16,9 +16,10 @@
 
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ConfirmDialog } from '../../src/components/ConfirmDialog.tsx';
 import { UndoBar } from '../../src/components/UndoBar.tsx';
 import { getDb } from '../../src/db/expoAdapter.ts';
 import {
@@ -32,6 +33,7 @@ import {
   dayHeading,
   groupRecordsByDay,
   hasMore,
+  recordSubLineText,
   recordValueText,
   TYPE_RECORDS_PAGE_SIZE,
 } from '../../src/logic/typeRecords.ts';
@@ -41,18 +43,6 @@ import { useTokens } from '../../src/theme/useTokens.ts';
 
 /** 偏移分钟数（相对 UTC，+08:00 → 480）：日期分组按本地自然日 */
 const offsetMinutes = -new Date().getTimezoneOffset();
-
-/** 记录行的次要行：「结束 07:30」/「备注：…」/两者都有 */
-function subLineText(record: RecordRow, clockFormat: '12' | '24'): string {
-  const parts: string[] = [];
-  if (record.ended_at !== null) {
-    parts.push(`结束 ${formatClock(record.ended_at, clockFormat)}`);
-  }
-  if (record.note !== null && record.note.trim() !== '') {
-    parts.push(record.note.trim());
-  }
-  return parts.join(' · ');
-}
 
 export default function TypeRecordsScreen() {
   const { tokens } = useTokens();
@@ -78,6 +68,8 @@ export default function TypeRecordsScreen() {
   const [limit, setLimit] = useState(TYPE_RECORDS_PAGE_SIZE);
   const [records, setRecords] = useState<RecordRow[]>([]);
   const [total, setTotal] = useState(0);
+  // 长按待删的记录（null = 确认框关闭）；确认框是自绘 Modal（danger 按钮）
+  const [pendingDelete, setPendingDelete] = useState<RecordRow | null>(null);
 
   const reload = useCallback(() => {
     if (typeId === undefined) return;
@@ -128,20 +120,18 @@ export default function TypeRecordsScreen() {
 
   const onLongPress = useCallback(
     (record: RecordRow) => {
-      Alert.alert('删除这条记录？', '删除后 5 秒内可以撤销。', [
-        { text: '取消', style: 'cancel' },
-        {
-          text: '删除',
-          style: 'destructive',
-          onPress: () => {
-            deleteRecord(record.id);
-            reload();
-          },
-        },
-      ]);
+      setPendingDelete(record);
     },
-    [deleteRecord, reload],
+    [],
   );
+
+  const confirmDelete = useCallback(() => {
+    const record = pendingDelete;
+    setPendingDelete(null);
+    if (record === null) return;
+    deleteRecord(record.id);
+    reload();
+  }, [deleteRecord, pendingDelete, reload]);
 
   if (type === null) {
     return (
@@ -194,7 +184,7 @@ export default function TypeRecordsScreen() {
                 </Text>
                 {day.records.map((r) => {
                   const value = recordValueText(type, r);
-                  const sub = subLineText(r, clockFormat);
+                  const sub = recordSubLineText(type, r, clockFormat, offsetMinutes);
                   return (
                     <Pressable
                       key={r.id}
@@ -234,6 +224,15 @@ export default function TypeRecordsScreen() {
           </View>
         )}
       </ScrollView>
+
+      {/* 删除确认：自绘 Modal（danger 描边 / 文字），系统返回键 = 取消 */}
+      <ConfirmDialog
+        visible={pendingDelete !== null}
+        title="删除这条记录？"
+        message="删除后 5 秒内可以撤销。"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={confirmDelete}
+      />
     </View>
   );
 }
