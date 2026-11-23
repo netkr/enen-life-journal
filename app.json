@@ -9,7 +9,12 @@
     "icon": "./assets/icon.png",
     "android": {
       "package": "com.luxn.enenlifejournal",
-      "versionCode": 12,
+      "versionCode": 13,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundColor": "#FCE4E8",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
       "permissions": [],
       "blockedPermissions": [
         "android.permission.INTERNET",
