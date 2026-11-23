@@ -149,6 +149,21 @@
    44dp 分类色圆底图标 + 活动名称（16px semibold）+ 单位小字（有单位时）。
 3. 整块都是点击热区（`activity-row-${id}` 挂在 Pressable 上），点任意位置进对应录入弹窗。
 
+## 6.5 录入表单的时间选择（2026-11-23，对应 `app/record/[typeId].tsx`）
+
+1. **时间行（所有 metric_kind 都有）**：标签 `duration` 为「开始时间」、其余为「时间」。
+   行内 = 可点的时间按钮（`field-start`，surface 底 + 发丝边框 + 圆角 `radius.md`，
+   最小高度 44dp）+ 三个 -5 / -10 / -15 分钟快捷按钮（`time-minus-*`，同为 44dp 高）。
+   时间文案格式「今天 22:30」/「昨天 09:05」/「3月1日 07:00」（跨年带年份），
+   钟点跟随设置里的 12 / 24 小时制（复用 `formatClock`）。
+2. **结束时间（仅 duration）**：HH:MM 文本输入（`field-end`）+ 「选择时间」按钮
+   （`field-end-pick`，44dp 高）；输入框与按钮同一行，输入框 `flex: 1`。
+   下方提示行（`field-end-hint`，13px `textSecondary`）显示解析后的具体时间，
+   跨零点时显示「次日 HH:MM」。留空 = 进行中，不显示提示行。
+3. **选择器**：Android 命令式 API `DateTimePickerAndroid.open`，先日期后时间；
+   任一步取消则不改动当前值。颜色一律走 token（不用系统主题外的自定义色）。
+4. 校验失败在表单尾部以 `record-error`（`danger` 色）呈现，不写库、不关闭弹窗。
+
 ## 7. 本次不做
 
 - 不换品牌色（primary #C33F58 与色相不动），不加新色相（danger 是语义色，非品牌调整）。

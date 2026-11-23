@@ -19,8 +19,11 @@ export interface DaySlice {
 
 const DAY_MS = 86_400_000;
 
-/** t 所在本地自然日的零点时间戳（offsetMinutes：相对 UTC 的偏移分钟数） */
-function localDayStartMs(t: number, offsetMinutes: number): number {
+/**
+ * t 所在本地自然日的零点时间戳（offsetMinutes：相对 UTC 的偏移分钟数）。
+ * 导出给 src/logic/recordTime.ts 复用同一套日边界口径（不另写一份）。
+ */
+export function localDayStartMs(t: number, offsetMinutes: number): number {
   const offsetMs = offsetMinutes * 60_000;
   return Math.floor((t + offsetMs) / DAY_MS) * DAY_MS - offsetMs;
 }
