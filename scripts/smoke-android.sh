@@ -486,16 +486,113 @@ print(f"{(total / (n * 255)) if n else 0.0:.4f}")
 PYEOF
 }
 
+# --- birthday wheel driver (profile page: year / month / day columns) --------
+# The birthday field is now a bottom wheel sheet (DateWheelSheet) instead of a
+# YYYY-MM-DD text input, so the onboarding fill drives it the way a user does:
+# open the sheet, then move each column until the sheet's own preview line
+# (wheel-preview, e.g. "2024年6月25日") shows the target date. Every move is
+# followed by a fresh dump, so nothing assumes how far a fling went - an
+# overshoot is simply corrected on the next pass. Row pitch is derived from the
+# column's measured bounds (5 visible rows per column), never hardcoded pixels,
+# same rule as every other tap / swipe in this script.
+
+# bounds "x1 y1 x2 y2" of a testID in the CURRENT dump (fails when missing)
+bounds_of() {
+  local node bounds
+  node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep "resource-id=\"$1\"" | head -1)"
+  if [ -z "$node" ]; then
+    echo "FAIL: testID '$1' missing from uiautomator dump" >&2
+    return 1
+  fi
+  bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$node")"
+  if [ -z "$bounds" ]; then
+    echo "FAIL: testID '$1' node has no parsable bounds: $node" >&2
+    return 1
+  fi
+  echo "$bounds"
+}
+
+# current birthday-wheel selection "Y M D" parsed from wheel-preview
+# (the sheet renders the selected date as "2024年6月25日"; empty when the
+# preview is missing or still animating)
+wheel_preview_ymd() {
+  local txt
+  txt="$(text_of_testid wheel-preview)"
+  [ -z "$txt" ] && return 1
+  sed -E -n 's/^([0-9]{4})年([0-9]{1,2})月([0-9]{1,2})日$/\1 \2 \3/p' <<<"$txt"
+}
+
+# move ONE wheel column by $2 rows (positive = later items, i.e. larger values)
+wheel_spin_col() {
+  local col="$1" rows="$2" b x1 y1 x2 y2 cx cy row_px dist
+  b="$(bounds_of "$col")" || return 1
+  read -r x1 y1 x2 y2 <<<"$b"
+  row_px=$(( (y2 - y1) / 5 ))
+  if [ "$row_px" -lt 1 ]; then
+    echo "FAIL: wheel column '$col' is only $((y2 - y1))px tall - cannot derive a row" >&2
+    return 1
+  fi
+  cx=$(( (x1 + x2) / 2 ))
+  cy=$(( (y1 + y2) / 2 ))
+  dist=$(( rows * row_px ))
+  # at most 3 rows per gesture, so the finger never leaves the column
+  if [ "$dist" -gt $(( 3 * row_px )) ]; then dist=$(( 3 * row_px )); fi
+  if [ "$dist" -lt $(( -3 * row_px )) ]; then dist=$(( -3 * row_px )); fi
+  # rows > 0 (later items) => content scrolls up => finger moves up
+  echo "      wheel '$col': swipe $((dist / row_px)) row(s) (${row_px}px/row) at x=$cx ..."
+  "$adb_bin" -s "$serial" shell input swipe "$cx" "$(( cy + dist / 2 ))" "$cx" "$(( cy - dist / 2 ))" 500
+  sleep 1
+}
+
+# drive the three columns until the preview shows the target "YYYY-MM-DD"
+# (year first, then month, then day - a month change may clamp the day)
+wheel_set_birthday() {
+  local target="$1" ty tm td attempt cur cy cm cd col delta
+  ty="$((10#$(printf '%s' "$target" | cut -d- -f1)))"
+  tm="$((10#$(printf '%s' "$target" | cut -d- -f2)))"
+  td="$((10#$(printf '%s' "$target" | cut -d- -f3)))"
+  for attempt in $(seq 1 40); do
+    if ! fresh_dump; then return 1; fi
+    cur="$(wheel_preview_ymd)" || cur=""
+    if [ -z "$cur" ]; then
+      echo "      wheel-preview unparsable (sheet still animating?), retrying..."
+      sleep 2
+      continue
+    fi
+    read -r cy cm cd <<<"$cur"
+    if [ "$cy" -eq "$ty" ] && [ "$cm" -eq "$tm" ] && [ "$cd" -eq "$td" ]; then
+      echo "      birthday wheel shows ${cy}年${cm}月${cd}日: OK"
+      return 0
+    fi
+    if [ "$cy" -ne "$ty" ]; then
+      col="wheel-year"; delta=$(( ty - cy ))
+    elif [ "$cm" -ne "$tm" ]; then
+      col="wheel-month"; delta=$(( tm - cm ))
+    else
+      col="wheel-day"; delta=$(( td - cd ))
+    fi
+    wheel_spin_col "$col" "$delta" || return 1
+  done
+  echo "FAIL: birthday wheel never reached ${ty}年${tm}月${td}日 (last preview: '$(text_of_testid wheel-preview)')" >&2
+  return 1
+}
+
 # --- [6/13] first-run onboarding (STATE-AWARE) -> home hero asserts ---
 # Emulator: pm clear in [3/13] guarantees profile-name is present here.
 # Physical device: if the profile already exists, SKIP the fill (never wipe
 # real data) and assert the already-onboarded home instead.
 echo "[6/13] first-run onboarding (state-aware) -> home hero asserts ..."
+# The birthday is picked with the year / month / day wheel, so the ASCII-only
+# limit of `input text` no longer matters for it (the name is still ASCII).
+birthday_target="2025-04-25"
+birthday_y="$((10#$(printf '%s' "$birthday_target" | cut -d- -f1)))"
+birthday_m="$((10#$(printf '%s' "$birthday_target" | cut -d- -f2)))"
+birthday_d="$((10#$(printf '%s' "$birthday_target" | cut -d- -f3)))"
+birthday_label="${birthday_y}年${birthday_m}月${birthday_d}日"
 onboarding_ran=0
 if has_testid profile-name; then
   onboarding_ran=1
   echo "      profile-name present -> running onboarding fill"
-  # input text only supports ASCII, hence the ASCII name and YYYY-MM-DD date.
   tap_testid profile-name
   sleep 1
   "$adb_bin" -s "$serial" shell input text Enen
@@ -505,12 +602,39 @@ if has_testid profile-name; then
   "$adb_bin" -s "$serial" shell input keyevent 4
   sleep 1
 
+  # birthday: open the bottom wheel sheet, drive year / month / day to
+  # $birthday_target, confirm. (No IME is involved, so no BACK here - BACK with
+  # the sheet open would dismiss the panel and lose the pick.)
   tap_testid profile-birthday
+  sleep 2
+  if ! fresh_dump; then
+    exit 1
+  fi
+  if ! assert_testid_exists "$ui_xml" wheel-sheet; then
+    echo "FAIL: the birthday wheel sheet did not open" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  if ! wheel_set_birthday "$birthday_target"; then
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  tap_testid wheel-confirm
   sleep 1
-  "$adb_bin" -s "$serial" shell input text 2025-04-25
-  sleep 1
-  "$adb_bin" -s "$serial" shell input keyevent 4
-  sleep 1
+  if ! fresh_dump; then
+    exit 1
+  fi
+  # the field must now read the picked date - proof the wheel (not a stale
+  # value) wrote the birthday it was driven to
+  birthday_desc="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' \
+    | grep 'resource-id="profile-birthday"' | head -1 \
+    | sed -E -n 's/.*content-desc="([^"]*)".*/\1/p')"
+  if ! grep -qF -- "$birthday_label" <<<"$birthday_desc"; then
+    echo "FAIL: profile-birthday shows '$birthday_desc', expected it to contain '$birthday_label'" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  echo "      profile-birthday now reads '$birthday_label': OK"
 
   # tap save; after saving the app returns to home
   tap_testid profile-save

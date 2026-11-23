@@ -2,7 +2,8 @@
  * 首页（M2b-2；2026-11-22 首页改版：分组 + 活动名称 + 今日概览 + 入口网格）。
  *
  * 自上而下：
- * 1. 头区：hero 渐变（expo-linear-gradient）+ 头像占位（56dp 不变）+ 昵称 + 精确年龄
+ * 1. 头区：hero 渐变（expo-linear-gradient）+ 宝宝头像（BabyAvatar，56dp 不变：
+ *    男宝 / 女宝 / 未设置三种形象，按档案里的性别切换）+ 昵称 + 精确年龄
  *    （ageTextFor，比较日=今天）。未填档案时显示「点击设置宝宝档案」，点击跳档案页。
  * 2. 进行中计时条：仅有进行中记录时出现（OngoingBar，时长每秒实时刷新）。
  * 3. 今日概览卡（TodayOverview）：奶量 / 睡眠 / 换尿布，口径见 src/logic/overview.ts。
@@ -28,6 +29,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActivityCard } from '../../src/components/ActivityCard.tsx';
+import { BabyAvatar } from '../../src/components/BabyAvatar.tsx';
 import { OngoingBar } from '../../src/components/OngoingBar.tsx';
 import { SavedBar } from '../../src/components/SavedBar.tsx';
 import { TodayOverview } from '../../src/components/TodayOverview.tsx';
@@ -91,6 +93,9 @@ export default function HomeScreen() {
     }
   }
 
+  // 头像形象：档案里的性别（旧数据可能是任意字符串 → 只认 boy / girl，其余按未设置）
+  const avatarGender = baby?.gender === 'boy' || baby?.gender === 'girl' ? baby.gender : null;
+
   return (
     <View style={styles.screen}>
       <ScrollView
@@ -110,13 +115,8 @@ export default function HomeScreen() {
           end={{ x: 1, y: 0.5 }}
           style={styles.hero}>
           <View style={styles.heroRow}>
-            <View style={styles.avatar}>
-              <MaterialCommunityIcons
-                name="baby-face-outline"
-                size={36}
-                color={tokens.hero.textPrimary}
-              />
-            </View>
+            {/* 头像 56dp：尺寸与替换前一致，头区布局高度不变（冒烟 hero_at_top 依赖） */}
+            <BabyAvatar gender={avatarGender} size={56} testID="hero-avatar" />
             <View style={styles.heroTexts}>
               {baby ? (
                 <>
@@ -218,14 +218,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-  },
-  avatar: {
-    width: 56,
-    height: 56,
-    borderRadius: radius.pill,
-    backgroundColor: 'rgba(255,255,255,0.35)',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   heroTexts: {
     flex: 1,

@@ -2,17 +2,24 @@
  * 宝宝档案页：昵称 + 出生日期 + 性别（可都不选）。
  * 首次启动引导（档案为空时根布局 replace 到本页）与后续编辑共用。
  *
- * - 出生日期只做文本校验（YYYY-MM-DD、真实日历日、不晚于今天），不做日期选择器；
- *   校验复用 src/logic/age.ts 的 diffCalendar（拿生日与「今天」试算一次，
- *   格式错 / 日期不存在 / 晚于今天都会抛错），不另写一套日期合法性判断。
+ * - 出生日期是整行可点的框（`profile-birthday`），点开底部滚轮面板（年 / 月 / 日，
+ *   `DateWheelSheet`，与录入表单的时间面板共用同一套外壳与滚轮列），不再手填
+ *   `YYYY-MM-DD`。显示文案「2024年6月25日」，未设置时显示「点此选择出生日期」。
+ *   存储仍是 `YYYY-MM-DD` 字符串（数据层与备份契约不变）。
+ * - 保存前的兜底校验仍是 `validateBirthday`（复用 src/logic/age.ts 的 diffCalendar：
+ *   格式错 / 日期不存在 / 晚于今天都会抛错）——滚轮正常使用不会触发它，
+ *   但脏数据（导入的备份、旧版本手填值）仍必须被拦下。
  * - 保存：store.saveBaby（写库单行 upsert + 刷新 store）后返回首页。
  */
 
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { BabyAvatar } from '../src/components/BabyAvatar.tsx';
+import { DateWheelSheet } from '../src/components/DateWheelSheet.tsx';
 import { diffCalendar } from '../src/logic/age.ts';
+import { formatBirthdayDate } from '../src/logic/birthdayWheel.ts';
 import { fontSize, fontWeight, radius, spacing } from '../src/theme/tokens.ts';
 import { useTokens } from '../src/theme/useTokens.ts';
 import { useAppStore } from '../src/store/useAppStore.ts';
@@ -48,6 +55,17 @@ export default function ProfileScreen() {
   const [birthday, setBirthday] = useState(baby?.birthdayDate ?? '');
   const [gender, setGender] = useState<Gender>((baby?.gender as Gender) ?? null);
   const [error, setError] = useState<string | null>(null);
+  // 出生日期滚轮面板：打开时取一次「现在」（年份范围 / 未来判定的基准）
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetNowMs, setSheetNowMs] = useState(() => Date.now());
+  /** 相对 UTC 的偏移分钟数（+08:00 → 480），口径同 recordTime */
+  const offsetMinutes = useMemo(() => -new Date(sheetNowMs).getTimezoneOffset(), [sheetNowMs]);
+  const birthdayText = formatBirthdayDate(birthday, offsetMinutes);
+
+  const openSheet = () => {
+    setSheetNowMs(Date.now());
+    setSheetOpen(true);
+  };
 
   const onSave = () => {
     const trimmedName = name.trim();
@@ -84,19 +102,25 @@ export default function ProfileScreen() {
       />
 
       <Text style={[styles.label, { color: tokens.textSecondary }]}>出生日期</Text>
-      <TextInput
+      {/* 整行可点的框（≥44dp 热区）：点开年 / 月 / 日滚轮面板，不手填 */}
+      <Pressable
         testID="profile-birthday"
-        value={birthday}
-        onChangeText={setBirthday}
+        accessibilityRole="button"
+        accessibilityLabel={`出生日期，${birthdayText ?? '点此选择出生日期'}`}
+        onPress={openSheet}
         style={[
           styles.input,
-          { backgroundColor: tokens.surface, borderColor: tokens.border, color: tokens.textPrimary },
-        ]}
-        autoCapitalize="none"
-        autoCorrect={false}
-        placeholder="YYYY-MM-DD"
-        placeholderTextColor={tokens.textMuted}
-      />
+          styles.birthdayField,
+          { backgroundColor: tokens.surface, borderColor: tokens.border },
+        ]}>
+        <Text
+          style={[
+            styles.birthdayText,
+            { color: birthdayText === null ? tokens.textMuted : tokens.textPrimary },
+          ]}>
+          {birthdayText ?? '点此选择出生日期'}
+        </Text>
+      </Pressable>
 
       <Text style={[styles.label, { color: tokens.textSecondary }]}>性别（可不选）</Text>
       <View style={styles.genderRow}>
@@ -111,6 +135,7 @@ export default function ProfileScreen() {
               backgroundColor: tokens.group.care.tint,
             },
           ]}>
+          <BabyAvatar gender="boy" size={32} />
           <Text style={[styles.genderText, { color: tokens.textPrimary }]}>男宝</Text>
         </Pressable>
         <Pressable
@@ -124,6 +149,7 @@ export default function ProfileScreen() {
               backgroundColor: tokens.group.care.tint,
             },
           ]}>
+          <BabyAvatar gender="girl" size={32} />
           <Text style={[styles.genderText, { color: tokens.textPrimary }]}>女宝</Text>
         </Pressable>
       </View>
@@ -140,6 +166,20 @@ export default function ProfileScreen() {
         style={[styles.saveBtn, { backgroundColor: tokens.primary }]}>
         <Text style={[styles.saveText, { color: tokens.onPrimary }]}>保存</Text>
       </Pressable>
+
+      {/* 出生日期滚轮：年 / 月 / 日三列（外壳与滚轮列与录入表单共用） */}
+      <DateWheelSheet
+        visible={sheetOpen}
+        title="出生日期"
+        initialDate={birthday === '' ? null : birthday}
+        nowMs={sheetNowMs}
+        offsetMinutes={offsetMinutes}
+        onCancel={() => setSheetOpen(false)}
+        onConfirm={(date) => {
+          setBirthday(date);
+          setSheetOpen(false);
+        }}
+      />
     </View>
   );
 }
@@ -168,16 +208,28 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     fontSize: fontSize.lg,
   },
+  /** 整行可点的生日框：热区 ≥44dp（DESIGN.md §4） */
+  birthdayField: {
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  birthdayText: {
+    fontSize: fontSize.lg,
+    fontVariant: ['tabular-nums'],
+  },
   genderRow: {
     flexDirection: 'row',
     gap: spacing.md,
   },
   genderBtn: {
     flex: 1,
+    flexDirection: 'row',
     borderRadius: radius.md,
     borderWidth: 1,
     paddingVertical: spacing.md,
     alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
   },
   genderText: {
     fontSize: fontSize.lg,

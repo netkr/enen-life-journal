@@ -189,6 +189,10 @@
    校验仍全部走 `src/logic/recordTime.ts`，不另写一套。
 5. 本页与面板只用既有 token（surface / sunken / border / textPrimary / textSecondary /
    textMuted / primaryText / danger），没有引入新色值，对比度守卫对数不变。
+6. **外壳与滚轮列已抽出**（2026-11-24，`src/components/WheelSheet.tsx` 的
+   `WheelSheetShell` + `WheelCol`）：宝宝档案的出生日期面板（§6.10）与本面板是同一份
+   实现，testID（`wheel-sheet` / `wheel-overlay` / `wheel-cancel` / `wheel-title` /
+   `wheel-confirm` / `wheel-preview` / `wheel-hint`）与本页行为均未变化。
 
 ## 6.6 项目管理页（2026-11-23，对应 `app/activity-types.tsx`）
 
@@ -278,6 +282,59 @@ all-activities / activity-types / search / data / settings / about / mine / prof
 顶栏都在 `ScrollView` **之外**，且容器带 `paddingTop: insets.top + spacing.md`
 （mine / profile 无 ScrollView），滚动内容不会进入状态栏条 —— 无同类问题，未改。
 
+## 6.10 宝宝档案的出生日期改为滚轮（2026-11-24，对应 `app/profile.tsx` + `src/components/DateWheelSheet.tsx`）
+
+**动机（用户反馈）**：出生日期原本是 `YYYY-MM-DD` 手填的 `TextInput`，格式太严格；
+录入表单的时间已经是底部滚轮，档案页应该一致，不要手填。
+
+1. **字段**：整行可点的框（`profile-birthday`，surface 底 + 发丝边框 + `radius.md`，
+   `minHeight: 44`）。已设置显示「2024年6月25日」，未设置显示「点此选择出生日期」
+   （`textMuted`）。点击弹出底部面板，不再有 `TextInput`。
+2. **面板**（`DateWheelSheet`，复用 §6.5 的 `WheelSheetShell` + `WheelCol`，
+   **没有第二套滚轮实现**）：标题「出生日期」；三列
+   **年**（`wheel-year`，今年往前 10 年 → 今年）/ **月**（`wheel-month`，1–12）/
+   **日**（`wheel-day`，随年月变化）；预览行显示选中的「2024年6月25日」。
+   每行也有 testID（`wheel-year-2025` / `wheel-month-6` / `wheel-day-25`）供冒烟定位。
+3. **规则**（纯函数 `src/logic/birthdayWheel.ts`，单测 `tests/birthdayWheel.test.ts`
+   每条都配负例）：
+   - 年份范围 = 今年往前 10 年到今年（11 个选项，升序，末项是今年）；
+   - 日列随年月变化：2 月按闰年 28 / 29 天（百年不闰、四百年再闰），小月 30 天；
+     换月 / 换年后原来选的日超出新月份天数 → 收敛到月末（3 月 31 日切到 2 月 = 28/29 日）；
+   - 默认定位：已有生日 → 定位到生日；没有（或脏数据）→ 定位到今天；
+   - 不能选未来：选中日期的**本地日零点**晚于现在 + 1 分钟 → 禁用「确定」并显示提示
+     （`wheel-hint`，`danger`），复用 `wheelPicker.ts` 的 `isFutureWheelPick`，与记录表单同口径；
+   - 确认后由 `composeBirthday` 输出 `YYYY-MM-DD`——**存储格式、数据层、备份契约不变**。
+4. **兜底校验**：`validateBirthday` 保留（复用 `age.ts` 的 `diffCalendar`：格式、真实日历日、
+   不晚于今天），保存前仍会拦下导出的旧备份里手填的脏数据。
+5. **冒烟兼容**：`scripts/smoke-android.sh` 的首次引导改成「点开面板 → 按 wheel-preview
+   逐列拨到目标日期 → 确定 → 断言字段显示该日期」，目标日期仍是原来那个 `YYYY-MM-DD`，
+   后续 `hero-name` / `hero-age` 断言一条未改。
+
+## 6.11 首页宝宝头像（2026-11-24，对应 `src/components/BabyAvatar.tsx` + `src/components/babyAvatarShapes.ts`）
+
+**动机（用户原话）**：头区用 `MaterialCommunityIcons baby-face-outline` 放在灰圆底里，
+「实在太丑」。改为自绘的扁平小头像，男宝 / 女宝 / 未设置三种形象。
+
+1. **实现**：`react-native-svg`（已是依赖，**未新增依赖**）手写纯几何，viewBox
+   `0 0 100 100`，由 `BabyAvatar` 渲染 `gender` + `size`（首页 56dp、档案页性别按钮 32dp）。
+2. **三种形象共用同一张脸**：暖杏色脸 `#FFE1D2`、两个深棕小圆眼 `#4A342C`、
+   两个半透明粉色椭圆腮红、一条小弧线微笑。只靠发型 / 配饰 / 圆底色区分：
+   - 男宝：头顶一撮翘起的深棕小卷毛，圆底浅蓝紫 `#DCE4FB`；
+   - 女宝：头顶两个小揪揪 + 品牌树莓红（`#C33F58`）蝴蝶结，圆底柔粉 `#F7BFCB`；
+   - 未设置：一小撮胎毛（小发旋），圆底蜜桃 `#FFD3B0`。
+3. **深色模式**：单独一套圆底（更暗的 tint：`#333C63` / `#5A3240` / `#5A4331`），
+   脸与头发两套相同——脸在深色头区渐变上依然清楚。
+4. **色值归属**：头像颜色是**插画用色、不承载文字**，因此不进 `ThemeTokens`，
+   `tokens.ts` 与 `tests/contrast.test.ts` 的对比度配对数都不变。全部颜色常量集中在
+   `src/components/babyAvatarShapes.ts`（与几何同一份数据，组件与 256px PNG 预览都从
+   这里导出，不会出现两份几何）。禁止渐变 / 阴影 / 高光 / 粗描边。
+5. **首页头区**：头像换成 `BabyAvatar`（`hero-avatar`，`accessibilityLabel` 为
+   「男宝头像」/「女宝头像」/「宝宝头像」），**尺寸仍是 56dp、头区布局高度不变**
+   （冒烟 `hero_at_top` 依赖 `home-hero` 的 bounds）；`home-hero` / `hero-name` /
+   `hero-age` 不变。档案页性别按钮旁也显示 32dp 对应头像。
+6. **预览**：用 macOS `sips` 把同一份几何离线渲染成 `smoke-out/avatar-preview-{boy,girl,none}.png`
+   （256px，不入库），并在 56px 下自检可辨识。
+
 ## 7. 本次不做
 
 - 不换品牌色（primary #C33F58 与色相不动），不加新色相（danger 是语义色，非品牌调整）。
@@ -302,3 +359,8 @@ all-activities / activity-types / search / data / settings / about / mine / prof
     `npm test`（themeRoles.test.ts 扫描 src/components/ConfirmDialog.tsx，纳入 >20 文件防空转）。
 11. 首页状态栏遮挡条 —— 模拟器冒烟 `scripts/smoke-android.sh` 各页 status-bar guard +
     截图 `smoke-out/fix-statusbar-scrolled.png`（滚动后分组小标题不再压在状态栏）。
+12. 出生日期滚轮规则（年份 10 年窗口 / 闰年 2 月 / 小月 30 / 换月收敛到月末 / 未来禁用 /
+    默认定位 / `YYYY-MM-DD` 补零）—— `npm test`（`tests/birthdayWheel.test.ts`，每条都配负例）。
+13. 宝宝头像三种形象 —— 颜色集中在 `src/components/babyAvatarShapes.ts`，`tokens.ts` 未改
+    （`tests/contrast.test.ts` 配对数不变）；离线预览 `smoke-out/avatar-preview-{boy,girl,none}.png`；
+    首页 `hero-avatar` 的无障碍文案为「男宝头像 / 女宝头像 / 宝宝头像」。
