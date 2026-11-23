@@ -95,7 +95,7 @@ export function recordValueText(type: ActivityTypeRow, record: RecordRow): strin
  * 现行口径：
  * - 仅 `metric_kind === 'duration'` 的**真实时长**记录显示结束时间，
  *   且要求 `ended_at !== null && ended_at !== started_at`；
- *   跨本地零点时写「次日 HH:MM」（与录入表单 field-end-hint 同一措辞）；
+ *   跨本地零点时写「次日 HH:MM」（与录入表单结束时间框同一措辞）；
  * - 时长记录进行中（`ended_at === null`）写「进行中」；
  * - 备注（去首尾空格后非空）照常拼在末尾，用「 · 」分隔。
  *

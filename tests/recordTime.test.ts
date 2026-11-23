@@ -6,12 +6,12 @@ import {
   FUTURE_TOLERANCE_MS,
   MAX_RECORD_DURATION_MS,
   birthdayStartMs,
+  composeLocalTime,
   dayLabel,
   formatEndLabel,
   formatTimeLabel,
   localDayKey,
-  parseEndText,
-  parseHHMM,
+  localDayStart,
   resolveEndMs,
   validateRecordTime,
   type RecordTimeInput,
@@ -158,18 +158,22 @@ test('跨零点：显式选了别的日期时不改写', () => {
   assert.equal(resolveEndMs(startMs, picked, OFFSET), picked);
 });
 
-test('跨零点负例：文本兜底输入 06:10 相对 22:30 开始 → 次日 06:10', () => {
+test('跨零点（滚轮路径）：同日选 06:10 相对 22:30 开始 → 次日 06:10', () => {
   const startMs = local(2025, 3, 4, 22, 30);
-  assert.equal(parseEndText(startMs, '06:10', OFFSET), local(2025, 3, 5, 6, 10));
+  // 滚轮把「3 月 4 日 + 06:10」组合成同一本地日的时刻，再走 resolveEndMs 归一
+  assert.equal(
+    resolveEndMs(startMs, composeLocalTime(localDayStart(startMs, OFFSET), 6, 10), OFFSET),
+    local(2025, 3, 5, 6, 10),
+  );
 });
 
-test('文本兜底：非法格式返回 null（不静默当 0 点）', () => {
+test('跨零点负例：选的是前一天 06:10 时顺延后仍早于开始 → validateRecordTime 拒绝', () => {
   const startMs = local(2025, 3, 4, 22, 30);
-  assert.equal(parseEndText(startMs, '24:00', OFFSET), null);
-  assert.equal(parseEndText(startMs, '7:5', OFFSET), null);
-  assert.equal(parseEndText(startMs, 'abc', OFFSET), null);
-  assert.equal(parseHHMM('9:05')?.hour, 9);
-  assert.equal(parseHHMM('9:05')?.minute, 5);
+  // 3 月 3 日 06:10 与开始时间不在同一本地日 → resolveEndMs 不改写，仍是过去
+  const endMs = resolveEndMs(startMs, local(2025, 3, 3, 6, 10), OFFSET);
+  const r = validateRecordTime(baseInput({ startedAt: startMs, endedAt: endMs }));
+  assert.equal(r.ok, false);
+  assert.equal(r.ok === false ? r.code : '', 'end_before_start');
 });
 
 /* ------------------------------ 时长上限 ------------------------------ */

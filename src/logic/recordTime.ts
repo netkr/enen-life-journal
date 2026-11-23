@@ -6,6 +6,10 @@
  * src/logic/format.ts 的 formatClock。时区一律用显式 offsetMinutes
  * （相对 UTC 的偏移分钟数，+08:00 → 480），单测不受运行环境时区影响。
  *
+ * 2026-11-23 第五轮（时间录入改底部滚轮面板）已删除 HH:MM 手输兜底
+ * （parseEndText / parseHHMM）——需求变更：用户要求只用内置滚轮选择器；
+ * 滚轮自己的索引换算在 src/logic/wheelPicker.ts。
+ *
  * 校验项（每项都有负例，见 tests/recordTime.test.ts）：
  *  1. 不允许未来时间（容差 FUTURE_TOLERANCE_MS = 1 分钟）；
  *  2. 不早于宝宝生日（档案没填生日时不校验）；
@@ -88,16 +92,6 @@ export function localDayStart(ms: number, offsetMinutes: number): number {
   return localDayStartMs(ms, offsetMinutes);
 }
 
-/**
- * 解析 HH:MM 文本，得到时 / 分；格式非法（含 24:00、个位数不补零以外的写法）返回 null。
- * 允许 `9:05` 这种单数字小时，与旧表单的 hhmmToMs 口径一致。
- */
-export function parseHHMM(text: string): { hour: number; minute: number } | null {
-  const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(text.trim());
-  if (m === null) return null;
-  return { hour: Number(m[1]), minute: Number(m[2]) };
-}
-
 /* ------------------------------ 显示文案 ------------------------------ */
 
 /** 日期部分：今天 / 昨天 / M月D日 */
@@ -148,21 +142,6 @@ export function resolveEndMs(startMs: number, pickedMs: number, offsetMinutes: n
   const sameDay = localDayKey(pickedMs, offsetMinutes) === localDayKey(startMs, offsetMinutes);
   if (!sameDay) return pickedMs;
   return pickedMs <= startMs ? pickedMs + DAY_MS : pickedMs;
-}
-
-/**
- * 文本兜底输入的解析：HH:MM 文本 → 绝对毫秒（锚在开始时间的同一本地日，
- * 早于开始时刻按次日处理）。格式非法返回 null。
- */
-export function parseEndText(
-  startMs: number,
-  text: string,
-  offsetMinutes: number,
-): number | null {
-  const hm = parseHHMM(text);
-  if (hm === null) return null;
-  const dayStart = localDayStartMs(startMs, offsetMinutes);
-  return resolveEndMs(startMs, composeLocalTime(dayStart, hm.hour, hm.minute), offsetMinutes);
 }
 
 /* ------------------------------ 生日边界 ------------------------------ */

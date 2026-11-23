@@ -2,7 +2,7 @@
 
 > 本文按 `frontend-aesthetics` 技能第 4 步输出（token 提案表 + 验收清单），内容与代码一致、可复核。
 > 权威实现：`src/theme/tokens.ts`；对比度守卫：`tests/contrast.test.ts`；色彩角色守卫：`tests/themeRoles.test.ts`。
-> 最后核对：2026-11-23（第四轮：瞬时记录次要行、删除确认弹窗、首页状态栏遮挡条）。
+> 最后核对：2026-11-23（第五轮：时间录入改底部滚轮面板，去掉快捷按钮与 HH:MM 手输）。
 
 ## 1. 风格定位
 
@@ -149,20 +149,46 @@
    44dp 分类色圆底图标 + 活动名称（16px semibold）+ 单位小字（有单位时）。
 3. 整块都是点击热区（`activity-row-${id}` 挂在 Pressable 上），点任意位置进对应录入弹窗。
 
-## 6.5 录入表单的时间选择（2026-11-23，对应 `app/record/[typeId].tsx`）
+## 6.5 录入表单的时间选择（2026-11-23，对应 `app/record/[typeId].tsx` + `src/components/DateTimeWheelSheet.tsx`）
 
-1. **时间行（所有 metric_kind 都有）**：标签 `duration` 为「开始时间」、其余为「时间」。
-   行内 = 可点的时间按钮（`field-start`，surface 底 + 发丝边框 + 圆角 `radius.md`，
-   最小高度 44dp）+ 三个 -5 / -10 / -15 分钟快捷按钮（`time-minus-*`，同为 44dp 高）。
-   时间文案格式「今天 22:30」/「昨天 09:05」/「3月1日 07:00」（跨年带年份），
-   钟点跟随设置里的 12 / 24 小时制（复用 `formatClock`）。
-2. **结束时间（仅 duration）**：HH:MM 文本输入（`field-end`）+ 「选择时间」按钮
-   （`field-end-pick`，44dp 高）；输入框与按钮同一行，输入框 `flex: 1`。
-   下方提示行（`field-end-hint`，13px `textSecondary`）显示解析后的具体时间，
-   跨零点时显示「次日 HH:MM」。留空 = 进行中，不显示提示行。
-3. **选择器**：Android 命令式 API `DateTimePickerAndroid.open`，先日期后时间；
-   任一步取消则不改动当前值。颜色一律走 token（不用系统主题外的自定义色）。
-4. 校验失败在表单尾部以 `record-error`（`danger` 色）呈现，不写库、不关闭弹窗。
+**动机（用户真机反馈）**：旧实现点「今天 21:54」会先弹系统日期、再弹系统时钟（两步、
+配色是系统青绿，与 App 不搭），旁边还并排 -5 / -10 / -15 分钟快捷按钮，结束时间靠
+`HH:MM` 手输框——三套交互并存。用户原话：「添加时间的设计太不科学，应该是内置的
+日期 / 时间选择器，日期格式太严格」。改为**一次点开、底部滚轮面板**。
+
+1. **时间框（所有 metric_kind 都有）**：标签 `duration` 为「开始时间」、其余为「时间」。
+   一个**整行可点**的时间框（`field-start`，surface 底 + 发丝边框 + 圆角 `radius.md`，
+   最小高度 44dp），显示「今天 22:30」/「昨天 09:05」/「3月1日 07:00」（跨年带年份），
+   钟点跟随设置里的 12 / 24 小时制（复用 `formatClock`）。点开底部滚轮面板。
+   **已删除**：`time-minus-*` 快捷按钮（需求变更：用户要求去掉）。
+2. **结束时间（仅 duration）**：同一个整行可点的时间框（`field-end`）。
+   未设置时显示「进行中（点此设置结束时间）」（`textMuted`）；已设置时显示
+   「今天 06:10」或「次日 06:10」（跨零点措辞复用 `formatEndLabel`），右侧小「清除」
+   按钮（`field-end-clear`，44dp 高，`textSecondary`）回到进行中。
+   **已删除**：`HH:MM` 文本输入、`field-end-pick`「选择时间」按钮、`parseEndText` 文本
+   兜底分支（需求变更：用户要求去掉手输）。
+3. **底部滚轮面板**（`DateTimeWheelSheet`，`wheel-sheet`）：
+   - 半透明遮罩（`rgba(0,0,0,0.45)`，两套主题共用）+ surface 底面板、顶部圆角 `radius.xl`；
+   - 顶部一行：左「取消」（`wheel-cancel`）、中标题（`wheel-title`：「开始时间」/
+     「结束时间」/「时间」）、右「确定」（`wheel-confirm`，**`primaryText`** 文字，
+     禁止 `color: tokens.primary`）；下方一行预览选中时刻（`wheel-preview`）；
+   - 三列滚轮：**日期**（`wheel-col-day`：今天 / 昨天 / 11月21日 周五，跨年带年份，
+     范围 = 宝宝生日当天（无生日则往前 2 年）到今天）、**时**（`wheel-col-hour`，00–23）、
+     **分**（`wheel-col-minute`，00–59 逐分钟）；行高 48dp、可见 5 行，选中行居中
+     （sunken 底条 + 上下两条发丝线），`snapToInterval` 松手吸附整行；
+   - 开始时间 / 瞬时记录：选中时刻晚于现在时「确定」禁用（`textMuted`）并显示提示行
+     （`wheel-hint`，`danger` 色），口径与 `recordTime.ts` 的 `FUTURE_TOLERANCE_MS`
+     完全一致；**结束时间不判未来**（半夜补记「22:30 → 次日 06:10」是正常用法）；
+   - 系统返回键 / 点遮罩 = 取消（`onRequestClose` / `wheel-overlay`）。
+   - 结束时间面板默认定位「现在」，但不早于「开始时间 + 1 分钟」（新增时即现在）；
+     确认后走 `resolveEndMs` 归一（同日本地日且不晚于开始 → 顺延一天）。
+   - 索引 ↔ 时间戳、日期列表、下界、未来判定全部是纯函数
+     （`src/logic/wheelPicker.ts`，单测 `tests/wheelPicker.test.ts`，含月末 / 跨年 /
+     生日下界 / 未来时刻 / 闰日收敛 / 超长跨度截断负例）。
+4. 校验失败在表单尾部以 `record-error`（`danger` 色）呈现，不写库、不关闭弹窗；
+   校验仍全部走 `src/logic/recordTime.ts`，不另写一套。
+5. 本页与面板只用既有 token（surface / sunken / border / textPrimary / textSecondary /
+   textMuted / primaryText / danger），没有引入新色值，对比度守卫对数不变。
 
 ## 6.6 项目管理页（2026-11-23，对应 `app/activity-types.tsx`）
 
@@ -210,7 +236,7 @@
 6. **行次要行文案（2026-11-23 修）**：纯函数 `recordSubLineText`
    （`src/logic/typeRecords.ts`，单测 `tests/typeRecords.test.ts`）——
    只有 `metric_kind === 'duration'` 且 `ended_at !== null && ended_at !== started_at`
-   才显示结束时间（跨本地零点写「次日 HH:MM」，与录入表单 `field-end-hint` 同措辞）；
+   才显示结束时间（跨本地零点写「次日 HH:MM」，与录入表单结束时间框同措辞）；
    进行中（`ended_at === null`）写「进行中」；备注去首尾空格后非空才拼在末尾。
    **瞬时记录**（配方奶 / 换尿布等，保存时 `ended_at === started_at`）不再出现
    「结束 14:11」这类与主行 HH:mm 重复的噪音。

@@ -1,15 +1,18 @@
 /**
- * 快捷录入弹窗（M2b-2；2026-11-23 提交 2：补记 / 修改历史时间）。
+ * 快捷录入弹窗（M2b-2；2026-11-23 提交 3：时间录入改底部滚轮面板）。
  *
- * - 基础字段按 metricKind 渲染：duration（开始时间 + 可选结束时间，留空 = 进行中）、
+ * - 基础字段按 metricKind 渲染：duration（开始时间 + 可选结束时间，未设置 = 进行中）、
  *   volume / measure（数量 + 单位）、count（次数）、text（字段即 detail 的名称字段）；
  * - **所有 metric_kind 都显示时间行**（duration 叫「开始时间」，其余叫「时间」）：
- *   显示「今天 / 昨天 / M月D日 + HH:MM」，点击依次弹出系统日期、时间选择器
- *   （DateTimePickerAndroid.open：先选日期、再选时间）。新增默认现在，
- *   编辑预填记录原来的时间——不再用「距现在多少分钟」表达；
- * - duration 的结束时间同样可选日期 + 时间，留空 = 进行中；只选时间时若早于
- *   开始时刻按次日处理（跨零点睡眠），界面上显示「次日 HH:MM」；文本输入
- *   （testID field-end）保留为兜底，口径与选择器一致；
+ *   一个整行可点的时间框（显示「今天 / 昨天 / M月D日 + HH:MM」），点开底部
+ *   滚轮面板 `DateTimeWheelSheet`（日期 / 时 / 分三列一次选完）。
+ *   新增默认现在，编辑预填记录原来的时间；
+ * - duration 的结束时间同样是整行可点的时间框：未设置显示「进行中（点此设置结束时间）」，
+ *   设置后显示「今天 06:10」/「次日 06:10」，右侧小「清除」按钮回到进行中；
+ *   面板默认定位到「现在」（但不早于「开始时间 + 1 分钟」，避免零时长）。
+ *   跨零点归一继续走 recordTime.resolveEndMs（同日本地日且不晚于开始 → 顺延一天）；
+ * - 已删除：-5 / -10 / -15 分钟快捷按钮、HH:MM 手输框、「选择时间」按钮
+ *   （需求变更：用户要求只留内置选择器）；
  * - 时间校验全部走纯逻辑 src/logic/recordTime.ts（未来 / 生日 / 结束关系 /
  *   24 小时上限 / 进行中唯一性），每条都有单测与负例；
  * - record.detail 的额外字段由该类型 input_schema（JSON 数组字符串）决定：
@@ -22,7 +25,6 @@
  *   标题与按钮文案区分（「编辑XX」/「保存修改」），并提供删除按钮（软删 + 撤销）。
  */
 
-import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
@@ -35,6 +37,7 @@ import {
 } from 'react-native';
 
 import { ConfirmDialog } from '../../src/components/ConfirmDialog.tsx';
+import { DateTimeWheelSheet } from '../../src/components/DateTimeWheelSheet.tsx';
 import { DetailField } from '../../src/components/RecordFormFields.tsx';
 import { detailLabel, parseInputSchema } from '../../src/components/recordSchema.ts';
 import { getDb } from '../../src/db/expoAdapter.ts';
@@ -50,10 +53,10 @@ import {
   formatEndLabel,
   formatTimeLabel,
   localParts,
-  parseEndText,
   resolveEndMs,
   validateRecordTime,
 } from '../../src/logic/recordTime.ts';
+import { defaultEndPickMs, wheelMinDayStart } from '../../src/logic/wheelPicker.ts';
 import { resolveClockFormat, useAppStore } from '../../src/store/useAppStore.ts';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fontSize, fontWeight, radius, spacing } from '../../src/theme/tokens.ts';
@@ -67,13 +70,6 @@ function parseNonNegativeNumber(text: string): number | null {
   return Number.isFinite(v) && v >= 0 ? v : null;
 }
 
-/** 毫秒 → 本地 HH:MM（文本兜底输入框的回填） */
-function hhmmOf(ms: number): string {
-  const p = localParts(ms, -new Date(ms).getTimezoneOffset());
-  const pad2 = (n: number) => String(n).padStart(2, '0');
-  return `${pad2(p.hour)}:${pad2(p.minute)}`;
-}
-
 /**
  * 编辑模式标题的后半段：「M月D日 HH:mm」。
  * 跟随表单里当前选中的时间（startMs），保存后标题与落库时间一致。
@@ -81,31 +77,6 @@ function hhmmOf(ms: number): string {
 function editStamp(ms: number, offsetMinutes: number, clockFormat: '12' | '24'): string {
   const p = localParts(ms, offsetMinutes);
   return `${p.month}月${p.day}日 ${formatClock(ms, clockFormat, offsetMinutes)}`;
-}
-
-/**
- * 依次弹出系统「日期」与「时间」选择器（Android 命令式 API）：
- * 任一步取消则整体取消，不回调。时间取到后合并回同一个 Date 再回调毫秒。
- */
-function pickDateTime(currentMs: number, onPicked: (ms: number) => void): void {
-  DateTimePickerAndroid.open({
-    value: new Date(currentMs),
-    mode: 'date',
-    onChange: (dateEvent, pickedDate) => {
-      if (dateEvent.type !== 'set' || pickedDate === undefined) return;
-      DateTimePickerAndroid.open({
-        value: pickedDate,
-        mode: 'time',
-        is24Hour: true,
-        onChange: (timeEvent, pickedTime) => {
-          if (timeEvent.type !== 'set' || pickedTime === undefined) return;
-          const merged = new Date(pickedDate);
-          merged.setHours(pickedTime.getHours(), pickedTime.getMinutes(), 0, 0);
-          onPicked(merged.getTime());
-        },
-      });
-    },
-  });
 }
 
 export default function RecordModal() {
@@ -172,13 +143,8 @@ export default function RecordModal() {
 
   // 开始时间（绝对毫秒）：新增 = 现在；编辑 = 记录原来的开始时间
   const [startMs, setStartMs] = useState(() => existing?.started_at ?? nowMs);
-  // 结束时间（绝对毫秒，来自选择器）；null = 尚未用选择器选过
+  // 结束时间（绝对毫秒）；null = 进行中（未设置）
   const [endMs, setEndMs] = useState<number | null>(() => existing?.ended_at ?? null);
-  // 文本兜底输入框的内容（HH:MM）；手动输入会清掉 endMs，两者不混用
-  const [endText, setEndText] = useState(() => {
-    if (existing === null || existing.ended_at === null) return '';
-    return hhmmOf(existing.ended_at);
-  });
   const [amountText, setAmountText] = useState(() =>
     existing === null || existing.amount === null ? '' : fmtNum(existing.amount),
   );
@@ -216,13 +182,14 @@ export default function RecordModal() {
   const [error, setError] = useState<string | null>(null);
   // 删除确认框（自绘 Modal：Android 上 danger 按钮才有颜色）
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // 滚轮面板：null = 关闭；'start' = 选开始时间；'end' = 选结束时间
+  const [sheet, setSheet] = useState<'start' | 'end' | null>(null);
 
-  /** 结束时间当前解析出的绝对毫秒（选择器 > 文本兜底），用于「次日 HH:MM」提示与保存 */
-  const resolvedEndMs = useMemo(() => {
-    if (endMs !== null) return endMs;
-    if (endText.trim() === '') return null;
-    return parseEndText(startMs, endText, offsetMinutes);
-  }, [endMs, endText, startMs, offsetMinutes]);
+  /** 滚轮日期列下界：宝宝生日当天；档案没填生日时「今天往前 2 年」 */
+  const minDayStartMs = useMemo(
+    () => wheelMinDayStart(nowMs, offsetMinutes, baby?.birthdayDate ?? null),
+    [nowMs, offsetMinutes, baby?.birthdayDate],
+  );
 
   const onCancel = () => {
     if (router.canDismiss()) router.back();
@@ -280,18 +247,8 @@ export default function RecordModal() {
     let unit: string | null = null;
 
     if (metricKind === 'duration') {
-      if (endMs !== null) {
-        endedAt = endMs;
-      } else if (endText.trim() !== '') {
-        // 文本兜底：HH:MM 锚在开始时间的同一本地日，早于开始时刻按次日处理
-        endedAt = parseEndText(startedAt, endText, offsetMinutes);
-        if (endedAt === null) {
-          setError('结束时间格式应为 HH:MM（如 22:30）');
-          return;
-        }
-      } else {
-        endedAt = null; // 留空 = 进行中
-      }
+      // 结束时间：已设置 → 用设置值；未设置 → 进行中（ended_at = null）
+      endedAt = endMs;
     } else if (metricKind === 'volume' || metricKind === 'measure') {
       const v = parseNonNegativeNumber(amountText);
       if (v === null) {
@@ -391,70 +348,59 @@ export default function RecordModal() {
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
         <View testID="record-form" style={styles.form}>
-          {/* 时间行：所有 metric_kind 都显示（duration 叫「开始时间」） */}
+          {/* 时间行：所有 metric_kind 都显示（duration 叫「开始时间」）。
+              整行可点 → 底部滚轮面板（日期 / 时 / 分一次选完）。 */}
           <Text style={[styles.label, { color: tokens.textSecondary }]}>{timeLabel}</Text>
-          <View style={styles.timeRow}>
-            <Pressable
-              testID="field-start"
-              onPress={() => pickDateTime(startMs, setStartMs)}
-              style={[styles.timeBtn, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-              <Text style={[styles.timeText, { color: tokens.textPrimary }]}>
-                {formatTimeLabel(startMs, nowMs, offsetMinutes, clockFormat)}
-              </Text>
-            </Pressable>
-            {[5, 10, 15].map((m) => (
-              <Pressable
-                key={m}
-                testID={`time-minus-${m}`}
-                onPress={() => setStartMs((prev) => prev - m * 60_000)}
-                style={[styles.minusBtn, { borderColor: tokens.border, backgroundColor: tokens.surface }]}>
-                <Text style={[styles.minusText, { color: tokens.primaryText }]}>-{m}分钟</Text>
-              </Pressable>
-            ))}
-          </View>
+          <Pressable
+            testID="field-start"
+            accessibilityRole="button"
+            accessibilityLabel={`${timeLabel}，${formatTimeLabel(startMs, nowMs, offsetMinutes, clockFormat)}`}
+            onPress={() => setSheet('start')}
+            style={[styles.timeField, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+            <Text style={[styles.timeText, { color: tokens.textPrimary }]}>
+              {formatTimeLabel(startMs, nowMs, offsetMinutes, clockFormat)}
+            </Text>
+          </Pressable>
 
           {metricKind === 'duration' && (
             <>
-              <Text style={[styles.label, { color: tokens.textSecondary }]}>
-                结束时间（留空 = 进行中）
-              </Text>
+              <Text style={[styles.label, { color: tokens.textSecondary }]}>结束时间</Text>
               <View style={styles.endRow}>
-                <TextInput
-                  testID="field-end"
-                  value={endText}
-                  onChangeText={(t) => {
-                    setEndText(t);
-                    setEndMs(null); // 手动输入优先于之前用选择器选过的值
-                  }}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  placeholder="HH:MM"
-                  placeholderTextColor={tokens.textMuted}
-                  style={[
-                    styles.input,
-                    styles.endInput,
-                    { backgroundColor: tokens.surface, borderColor: tokens.border, color: tokens.textPrimary },
-                  ]}
-                />
                 <Pressable
-                  testID="field-end-pick"
-                  onPress={() =>
-                    pickDateTime(endMs ?? startMs, (ms) => {
-                      // 只选了时间且早于开始时刻 → 按次日处理（跨零点睡眠）
-                      const resolved = resolveEndMs(startMs, ms, offsetMinutes);
-                      setEndMs(resolved);
-                      setEndText(hhmmOf(resolved));
-                    })
+                  testID="field-end"
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    endMs === null
+                      ? '结束时间未设置，进行中'
+                      : `结束时间，${formatEndLabel(startMs, endMs, nowMs, offsetMinutes, clockFormat)}`
                   }
-                  style={[styles.pickBtn, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-                  <Text style={[styles.pickText, { color: tokens.primaryText }]}>选择时间</Text>
+                  onPress={() => setSheet('end')}
+                  style={[
+                    styles.timeField,
+                    styles.endField,
+                    { backgroundColor: tokens.surface, borderColor: tokens.border },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.timeText,
+                      { color: endMs === null ? tokens.textMuted : tokens.textPrimary },
+                    ]}>
+                    {endMs === null
+                      ? '进行中（点此设置结束时间）'
+                      : formatEndLabel(startMs, endMs, nowMs, offsetMinutes, clockFormat)}
+                  </Text>
                 </Pressable>
+                {endMs !== null && (
+                  <Pressable
+                    testID="field-end-clear"
+                    accessibilityRole="button"
+                    accessibilityLabel="清除结束时间，回到进行中"
+                    onPress={() => setEndMs(null)}
+                    style={[styles.clearBtn, { borderColor: tokens.border }]}>
+                    <Text style={[styles.clearText, { color: tokens.textSecondary }]}>清除</Text>
+                  </Pressable>
+                )}
               </View>
-              {resolvedEndMs !== null && (
-                <Text testID="field-end-hint" style={[styles.hint, { color: tokens.textSecondary }]}>
-                  {formatEndLabel(startMs, resolvedEndMs, nowMs, offsetMinutes, clockFormat)}
-                </Text>
-              )}
             </>
           )}
 
@@ -552,6 +498,31 @@ export default function RecordModal() {
         onCancel={() => setConfirmDelete(false)}
         onConfirm={confirmDeleteRecord}
       />
+
+      {/* 时间面板：底部滚轮（日期 / 时 / 分）。开始时间禁止未来；结束时间不判未来
+          （半夜补记「22:30 → 次日 06:10」是正常用法）。 */}
+      <DateTimeWheelSheet
+        visible={sheet !== null}
+        title={sheet === 'end' ? '结束时间' : timeLabel}
+        initialMs={
+          sheet === 'end' ? (endMs ?? defaultEndPickMs(startMs, nowMs)) : startMs
+        }
+        nowMs={nowMs}
+        offsetMinutes={offsetMinutes}
+        minDayStartMs={minDayStartMs}
+        clockFormat={clockFormat}
+        forbidFuture={sheet !== 'end'}
+        onCancel={() => setSheet(null)}
+        onConfirm={(ms) => {
+          if (sheet === 'end') {
+            // 只选了时间、没动日期且早于开始时刻 → 顺延一天（跨零点睡眠）
+            setEndMs(resolveEndMs(startMs, ms, offsetMinutes));
+          } else {
+            setStartMs(ms);
+          }
+          setSheet(null);
+        }}
+      />
     </View>
   );
 }
@@ -604,18 +575,11 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
     marginTop: spacing.xs,
   },
-  timeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  timeBtn: {
+  timeField: {
     borderRadius: radius.md,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    // 热区 ≥44dp（DESIGN.md §4）：视觉高度 8+21+8 ≈ 37，靠 hitSlop 补足不现实，
-    // 这里直接给最小高度，确保时间行可点。
+    // 整行可点：热区 ≥44dp（DESIGN.md §4）
     minHeight: 44,
     justifyContent: 'center',
   },
@@ -624,39 +588,24 @@ const styles = StyleSheet.create({
     fontWeight: fontWeight.semibold,
     fontVariant: ['tabular-nums'],
   },
-  minusBtn: {
-    borderRadius: radius.md,
-    borderWidth: 1,
-    paddingVertical: spacing.xs,
-    paddingHorizontal: spacing.sm,
-    minHeight: 44,
-    justifyContent: 'center',
-  },
-  minusText: {
-    fontSize: fontSize.sm,
-    fontWeight: fontWeight.semibold,
-  },
   endRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
   },
-  endInput: {
+  endField: {
     flex: 1,
   },
-  pickBtn: {
+  clearBtn: {
     borderRadius: radius.md,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: spacing.md,
     minHeight: 44,
     justifyContent: 'center',
   },
-  pickText: {
+  clearText: {
     fontSize: fontSize.sm,
     fontWeight: fontWeight.semibold,
-  },
-  hint: {
-    fontSize: fontSize.sm,
   },
   input: {
     borderRadius: radius.md,
