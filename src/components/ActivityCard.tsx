@@ -5,7 +5,9 @@
  * 1) 活动名称（16px semibold，可用性缺陷修复：原来卡片没有名字，只能靠图标辨认）；
  * 2) 上次距今 + 关键值（没有记录时「还没有记录，点 + 开始」，用 textMuted 弱化）；
  * 3) 今天 / 最近24小时两个口径（今天 = 本地自然日；近24小时 = 滑动窗口，
- *    两者必须分开标注）。
+ *    两者必须分开标注）；**从来没有记录（last === null）时这一行不渲染**——
+ *    第二行已经是「还没有记录，点 + 开始」，再显示两个 0 只是重复信息
+ *    （纯函数 showStatsRow，见 src/logic/format.ts）。
  * 右侧按钮：duration 类型有开始计时、所有类型有 +，都用分组色浅底（group.tint）
  * + 分组深色图标（group.deep），不再用实心 primary；视觉 40dp + hitSlop 4 →
  * 有效 48dp，两按钮间距 12dp 使触控区不重叠。
@@ -34,6 +36,7 @@ import {
   formatSince,
   formatDurationText,
   lastValueText,
+  showStatsRow,
   statTexts,
 } from '../logic/format.ts';
 
@@ -60,6 +63,9 @@ export function ActivityCard({
     ? EMPTY_LAST_TEXT
     : `${formatSince(last.started_at, nowMs)}${lastValue === '' ? '' : `（${lastValue}）`}`;
   const stats = statTexts(type, summary);
+  // 从来没有记录时第二行已经是「还没有记录，点 + 开始」，第三行的
+  // 「今天 0 次 · 最近24小时 0 次」是重复信息 → 整行不渲染（纯函数 showStatsRow）。
+  const withStats = showStatsRow(last);
 
   const onStartPress = () => {
     if (startTiming(type.id)) return;
@@ -110,15 +116,17 @@ export function ActivityCard({
             style={[styles.last, { color: isEmpty ? tokens.textMuted : tokens.textSecondary }]}>
             {lastText}
           </Text>
-          <View style={styles.statsRow}>
-            <Text testID={`card-${type.id}-today`} style={[styles.stat, { color: tokens.textSecondary }]}>
-              {stats.today}
-            </Text>
-            <Text style={[styles.statDot, { color: tokens.textMuted }]}>·</Text>
-            <Text testID={`card-${type.id}-24h`} style={[styles.stat, { color: tokens.textSecondary }]}>
-              {stats.last24h}
-            </Text>
-          </View>
+          {withStats && (
+            <View style={styles.statsRow}>
+              <Text testID={`card-${type.id}-today`} style={[styles.stat, { color: tokens.textSecondary }]}>
+                {stats.today}
+              </Text>
+              <Text style={[styles.statDot, { color: tokens.textMuted }]}>·</Text>
+              <Text testID={`card-${type.id}-24h`} style={[styles.stat, { color: tokens.textSecondary }]}>
+                {stats.last24h}
+              </Text>
+            </View>
+          )}
         </View>
       </Pressable>
 

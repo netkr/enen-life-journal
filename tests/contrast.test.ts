@@ -148,3 +148,24 @@ test('对比度回归守卫：tokens 全部 118 对配对达到 WCAG 要求', ()
     `以下 ${failures.length} 对配对不达标（token 对 / 实际比值 / 要求值）：\n${failures.join('\n')}`,
   );
 });
+
+/**
+ * 疫苗页逾期行的图标组合（2026-11-24）：
+ * 逾期行左侧 44dp 圆底改为中性色 —— `sunken` 底 + `textSecondary` 图标
+ * （原本是 group.health 樱粉 tint + 红系 deep，20 剂全逾期时整页偏红）。
+ * 这两个 token 已经在上面 118 对里按 4.5 守卫（textSecondary 压 sunken），
+ * 这里单独再断言一次 ≥3.0 的图形门槛：图标是承载「这一行是哪一剂」的图形，
+ * 一旦将来有人把 iconColors 换成更浅的组合，这条测试会直接报出比值。
+ */
+test('疫苗逾期行图标：sunken 底 + textSecondary 图标在两套主题下 ≥ 3.0（图形门槛）', () => {
+  for (const [scheme, t] of [
+    ['light', lightTokens],
+    ['dark', darkTokens],
+  ] as const) {
+    const ratio = contrastRatio(t.textSecondary, t.sunken);
+    assert.ok(
+      ratio + 1e-9 >= GRAPHIC_RATIO,
+      `${scheme}：textSecondary(${t.textSecondary}) 压在 sunken(${t.sunken}) 上 = ${ratio.toFixed(2)}，要求 ≥ ${GRAPHIC_RATIO}`,
+    );
+  }
+});

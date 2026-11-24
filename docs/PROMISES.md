@@ -15,7 +15,7 @@
 
 | 编号 | 承诺原文 | 出现位置 | 如何验证 | 最后验证 |
 |---|---|---|---|---|
-| P1 | `- **零网络权限**：APK 不申请 `android.permission.INTERNET`（并在构建时校验），没有任何数据上传；` | README.md 核心特点 | aapt2 dump permissions 中不得出现 android.permission.INTERNET（scripts/build-release.sh 已内置该校验） | 2026-11-20（对 android/app/build/outputs/apk/release/app-release.apk 实测：无 INTERNET 权限） |
+| P1 | `- **零网络权限**：APK 不申请 `android.permission.INTERNET`（并在构建时校验），应用不联网、不主动上传数据；手机系统自带的云备份是否包含本应用数据，由手机设置决定；` | README.md 核心特点 | aapt2 dump permissions 中不得出现 android.permission.INTERNET（scripts/build-release.sh 已内置该校验） | 2026-11-24（文案改为与 PRD §1.5 决策一致的版本；权限实测见本次 build-release.sh 输出：无 INTERNET 权限） |
 | P2 | `- **导入（JSON）= 按 `id` upsert 合并**（**永不删除数据**）：已存在的记录被备份中的版本覆盖；**备份里没有的记录会保留**。` | PRD.md §6 通用要求（L384） | tests/backup.test.ts 的合并语义负例：「合并而非替换：备份外的 3 条现有记录在恢复后原样保留」「baby 合并：备份 name 为空串时保留本机 name」 | 2026-11-20（npm test 全绿） |
 | P3 | `- **纯离线**：数据保存在本机 SQLite（expo-sqlite），无账号、无云端、无统计 SDK；` | README.md 核心特点 | 同 P1 的 APK 权限检查（无 INTERNET 权限）+ npm test 全绿（无网络依赖） | 2026-11-20（同 P1 实测） |
 | P4 | `**明确标注"仅供参考，以接种单位安排为准"**` | PRD.md §4.6 健康记录（L281） | tests/vaccineSchedule.test.ts：断言 `src/data/vaccine-schedule.ts` 的免责声明逐字为「本计划表仅供参考，以接种单位实际安排为准。」且 `app/vaccines.tsx` 含 `vaccines-disclaimer` testID、直接引用 `VACCINE_SCHEDULE_META.disclaimer`（不另写一份文案） | 2026-11-20（npm test 239 全绿，疫苗页已实现） |
@@ -24,7 +24,7 @@
 
 ### 备注
 
-- P1 的 README 原文含「没有任何数据上传」，与 PRD §1.5（2026-11-18 决策：禁用该绝对化表述）**不一致**。此处按逐字登记现状；README 文案与 PRD 决策的对齐是待办，未对齐前该行不得新增或加重绝对化措辞。
+- P1 的 README 文案已于 2026-11-24 与 PRD §1.5（2026-11-18 决策：禁用「没有任何数据上传」这类绝对化表述）对齐：改为「应用不联网、不主动上传数据；手机系统自带的云备份是否包含本应用数据，由手机设置决定」。P3「纯离线」行不含绝对化措辞，无需改动。
 
 ## 豁免（逐字片段 —— 理由）
 

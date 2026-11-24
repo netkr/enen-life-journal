@@ -2,7 +2,7 @@
 
 > 本文按 `frontend-aesthetics` 技能第 4 步输出（token 提案表 + 验收清单），内容与代码一致、可复核。
 > 权威实现：`src/theme/tokens.ts`；对比度守卫：`tests/contrast.test.ts`；色彩角色守卫：`tests/themeRoles.test.ts`。
-> 最后核对：2026-11-23（第五轮：时间录入改底部滚轮面板，去掉快捷按钮与 HH:MM 手输）。
+> 最后核对：2026-11-24（第六轮：首页空卡片不再显示「今天 / 最近24小时」重复行；疫苗页逾期行图标改中性色）。
 
 ## 1. 风格定位
 
@@ -102,7 +102,7 @@
    - 睡眠（`overview-sleep`）= 今天 `sleep` 时长合计，按本地自然日裁剪，进行中算到当前时刻，格式「X小时Y分」；
    - 换尿布（`overview-diaper`）= 今天 `diaper` 条数。
    - 计算在 `src/logic/overview.ts`（纯函数 + `tests/overview.test.ts`），数据经 store.refresh() 同一路径刷新。
-4. **活动卡片流**：按 `group_key` 分组（组顺序 = 组内最小 `sort_order`，见 `src/logic/groups.ts`），每组上方 13px textSecondary 小标题（喂养 / 睡眠 / 排便 / 补充剂 / 护理 / 健康 / 生长）。卡片 = 分组色圆底图标（44dp / 图标 24px）+ 活动名称（16px semibold）+ 上次距今 + 今天 · 最近24小时；没有记录时副行为「还没有记录，点 + 开始」（textMuted），图标圆底降透明度。
+4. **活动卡片流**：按 `group_key` 分组（组顺序 = 组内最小 `sort_order`，见 `src/logic/groups.ts`），每组上方 13px textSecondary 小标题（喂养 / 睡眠 / 排便 / 补充剂 / 护理 / 健康 / 生长）。卡片 = 分组色圆底图标（44dp / 图标 24px）+ 活动名称（16px semibold）+ 上次距今 + 今天 · 最近24小时；没有记录时副行为「还没有记录，点 + 开始」（textMuted），图标圆底降透明度，**且第三行「今天 / 最近24小时」整行不渲染**（2026-11-24：那行只会是「今天 0 次 · 最近24小时 0 次」，与副行重复；判定抽成纯函数 `showStatsRow`，`tests/format.test.ts` 含负例）。
 5. **底部入口**：2 列小方块网格（搜索 / 全部活动 / 生长曲线 / 疫苗计划 / 全部记录），图标用 primaryText、文字用 textPrimary，每块 ≥56dp。
 
 ## 6.2 生长曲线页结构（2026-11-22 第二轮，对应 `app/growth.tsx`）
@@ -137,8 +137,15 @@
    `src/logic/vaccineSchedule.ts` 的 `ageGroupLabel`：0 →「出生」；1–23 →「N 月龄」；
    ≥24 整岁 →「N 周岁」（24→2 周岁、72→6 周岁、HPV 156→13 周岁）；≥24 非整岁 →「N岁M个月」（162→13岁6个月）。
 3. **剂次行**（`vaccine-row-*`，圆角 `radius.xl`）：左侧 44dp 圆底 + 24px needle 图标，颜色按状态区分
-   （已接种 care tint/deep、逾期 health tint/deep、未到期 sunken 底 + textMuted 图标）；
+   （已接种 care tint/deep；逾期 `sunken` 底 + `textSecondary` 图标（中性色，2026-11-24 改，
+   见下）；未到期 `sunken` 底 + `textMuted` 图标）；
    右侧状态徽标 + 「记录」幽灵按钮（48dp，不变）。
+   - **2026-11-24 修「整页一片红」**：逾期行原本用 `group.health`（樱粉 tint + 红系 deep），
+     20 剂全逾期时整页偏红、宝妈看着紧张。逾期行左侧图标改为中性色
+     （`sunken` 底 + `textSecondary` 图标，与「未到期」同一套中性 token，只靠明度差区分），
+     **只有右侧「逾期 N 天」文字保持 `danger`**；顶部汇总三格的逾期数字仍是 `danger`。
+     没有新增色值：`textSecondary` 压 `sunken` 两套主题均 ≥ 4.5（`tests/contrast.test.ts`
+     另加一条 ≥3.0 图形门槛的专项断言）。
 4. 免责声明（`vaccines-disclaimer`）、来源行（`vaccines-source`）、文案、排序逻辑全部不变。
 
 ## 6.4 全部活动页结构（2026-11-22 第二轮，对应 `app/all-activities.tsx`）

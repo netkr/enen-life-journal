@@ -121,11 +121,16 @@ export default function VaccinesScreen() {
     return tokens.textSecondary;
   };
 
-  // 行左侧 44dp 分类色圆底（2026-11-22 第二轮）：已接种 = care、逾期 = health、
+  // 行左侧 44dp 圆底（2026-11-22 第二轮）：已接种 = care、逾期 = 中性色、
   // 未到期 = sunken 底 + textMuted 图标（不抢眼，状态差异靠色相与明度区分）
+  //
+  // 2026-11-24 修「整页一片红」：逾期行原本用 group.health（樱粉 tint + 红系 deep），
+  // 20 剂全逾期时整页偏红，宝妈看着紧张。逾期行改为中性色
+  // （sunken 底 + textSecondary 图标，与「未到期」同一套中性 token，只用明度差），
+  // **只让右侧「逾期 N 天」文字保持 danger**；顶部汇总三格的逾期数字仍是 danger。
   const iconColors = (view: VaccineDoseView): { bg: string; fg: string } => {
     if (view.status === 'done') return { bg: tokens.group.care.tint, fg: tokens.group.care.deep };
-    if (view.status === 'overdue') return { bg: tokens.group.health.tint, fg: tokens.group.health.deep };
+    if (view.status === 'overdue') return { bg: tokens.sunken, fg: tokens.textSecondary };
     return { bg: tokens.sunken, fg: tokens.textMuted };
   };
 

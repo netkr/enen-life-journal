@@ -4,7 +4,7 @@
 
 ## 核心特点
 
-- **零网络权限**：APK 不申请 `android.permission.INTERNET`（并在构建时校验），没有任何数据上传；
+- **零网络权限**：APK 不申请 `android.permission.INTERNET`（并在构建时校验），应用不联网、不主动上传数据；手机系统自带的云备份是否包含本应用数据，由手机设置决定；
 - **纯离线**：数据保存在本机 SQLite（expo-sqlite），无账号、无云端、无统计 SDK；
 - 记录与时间轴、WHO 参考线生长曲线、JSON / CSV 导出与导入、深色模式。
 

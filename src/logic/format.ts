@@ -109,6 +109,17 @@ export function formatClock(ms: number, format: '12' | '24', offsetMinutes?: num
   return `${h24 < 12 ? '上午' : '下午'} ${hour12}:${pad(m)}`;
 }
 
+/**
+ * 首页卡片第三行（今天 / 最近24小时）是否渲染。
+ *
+ * 卡片从来没有记录（last === null）时，第二行已经是「还没有记录，点 + 开始」，
+ * 再显示「今天 0 次 · 最近24小时 0 次」只是重复信息 → 不渲染；
+ * 有记录时保持原样（两个口径必须分开标注，PRD §4.3）。
+ */
+export function showStatsRow(last: KeyValueLike | null): boolean {
+  return last !== null;
+}
+
 /** 副行两个口径的文案（今天 = 本地自然日；最近24小时 = 滑动窗口） */
 export function statTexts(
   type: ActivityTypeRow,

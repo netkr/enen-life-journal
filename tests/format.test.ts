@@ -8,6 +8,7 @@ import {
   formatElapsed,
   fmtNum,
   lastValueText,
+  showStatsRow,
   statTexts,
 } from '../src/logic/format.ts';
 import type { ActivityTypeRow, MetricKind, RecordRow } from '../src/db/types.ts';
@@ -276,5 +277,30 @@ test('statTexts：摘要缺失（null）→ 双口径都显示 0', () => {
   assert.deepEqual(statTexts(mkType('count'), null), {
     today: '今天 0 次',
     last24h: '最近24小时 0 次',
+  });
+});
+
+/* ----------------------------- showStatsRow ----------------------------- */
+// 首页卡片第三行（今天 / 最近24小时）只在「有记录」时渲染：
+// 空卡片的第二行已经是「还没有记录，点 + 开始」，再显示两个 0 是重复信息。
+
+test('showStatsRow：从来没有记录（last === null）→ 不渲染 statsRow', () => {
+  assert.equal(showStatsRow(null), false);
+});
+
+test('showStatsRow：有记录 → 渲染 statsRow（负例：不得因为数值为 0 而隐藏）', () => {
+  // 负例 1：摘要对象存在但 lastRecord 为 null（典型首启形状）→ 仍不渲染
+  assert.equal(showStatsRow(mkSummary().lastRecord), false);
+  // 负例 2：有记录但今天的合计恰好是 0（例如昨天记的）→ 必须渲染，
+  // 否则「今天 0 ml · 最近24小时 0 ml」这个有效信息会被吞掉
+  const yesterdayOnly = mkSummary({
+    lastRecord: mkRecord({ started_at: NOW - 86_400_000 * 2, ended_at: NOW - 86_400_000 * 2 }),
+    todayAmount: 0,
+    last24hAmount: 0,
+  });
+  assert.equal(showStatsRow(yesterdayOnly.lastRecord), true);
+  assert.deepEqual(statTexts(mkType('volume', 'ml'), yesterdayOnly), {
+    today: '今天 0 ml',
+    last24h: '最近24小时 0 ml',
   });
 });

@@ -878,6 +878,44 @@ echo "      swiping up one screen: ($swipe_x, $swipe_from_y) -> ($swipe_x, $swip
 "$adb_bin" -s "$serial" shell input swipe "$swipe_x" "$swipe_from_y" "$swipe_x" "$swipe_to_y" 600
 sleep 1
 if ! fresh_dump; then exit 1; fi
+# 2026-11-23 flake: after the swipe card-bath was occasionally missing from the
+# dump (a scroll that settles late, or a dump that lands mid-settle), which made
+# this step fail without any product regression. Hardened by BOUNDED polling:
+# re-dump up to 4 times, and once in the middle add a small extra swipe (1/4 of
+# the measured drag) to finish a short scroll. The assertion itself is NOT
+# relaxed — a card-bath that is still missing after the budget FAILS exactly as
+# before (dump_fail_summary + exit 1).
+bath_attempts=4
+bath_found=0
+bath_attempt=0
+while [ "$bath_attempt" -lt "$bath_attempts" ]; do
+  bath_attempt=$((bath_attempt + 1))
+  if has_testid card-bath; then
+    bath_found=1
+    break
+  fi
+  if [ "$bath_attempt" -eq 2 ]; then
+    # One small extra swipe: a quarter of the original drag, same x, still
+    # bounded to the measured hero/table geometry (no hardcoded pixels).
+    extra_to_y=$(( swipe_from_y - (swipe_from_y - swipe_to_y) / 4 ))
+    echo "      card-bath still absent (attempt $bath_attempt/$bath_attempts) -> extra small swipe ($swipe_x, $swipe_from_y) -> ($swipe_x, $extra_to_y) ..."
+    "$adb_bin" -s "$serial" shell input swipe "$swipe_x" "$swipe_from_y" "$swipe_x" "$extra_to_y" 400
+  else
+    echo "      card-bath still absent (attempt $bath_attempt/$bath_attempts) -> re-dump ..."
+  fi
+  sleep 1
+  if ! fresh_dump; then exit 1; fi
+done
+# The loop can exit on its budget right after a dump: check once more so the
+# last dump is never discarded unread.
+if [ "$bath_found" -ne 1 ] && has_testid card-bath; then
+  bath_found=1
+fi
+if [ "$bath_found" -ne 1 ]; then
+  echo "FAIL: card-bath still missing after $bath_attempts dumps (incl. one extra swipe) - scroll did not reach the last card" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
 if ! assert_testid_exists "$ui_xml" card-bath; then dump_fail_summary "$ui_xml"; exit 1; fi
 echo "      card-bath visible after the scroll: OK"
 
@@ -973,9 +1011,31 @@ echo "      back at top (home-hero fully visible); card-formula-add / card-sleep
 # --- [9/13] quick record: formula +100 ml via the modal ---
 echo "[9/13] quick record: formula 100 ml via modal ..."
 # Today's formula amount BEFORE the new record (for the state-aware delta
-# assert on a reused device; on the fresh emulator path it is 0)
-before_text="$(text_of_testid card-formula-today)"
-before_num="$(sed -E -n 's/^今天 ([0-9]+) .*/\1/p' <<<"$before_text")"
+# assert on a reused device; on the fresh emulator path it is 0).
+# 2026-11-24: an EMPTY card no longer renders the stats row at all (the
+# 「还没有记录，点 + 开始」 line already says it; see showStatsRow in
+# src/logic/format.ts), so on the fresh/onboarding path card-formula-today does
+# NOT exist before the record. That absence is only accepted together with the
+# empty-state text on card-formula-last — a missing stats row for any OTHER
+# reason (layout regression, wrong card) still FAILS.
+if has_testid card-formula-today; then
+  before_text="$(text_of_testid card-formula-today)"
+  before_num="$(sed -E -n 's/^今天 ([0-9]+) .*/\1/p' <<<"$before_text")"
+  if [ -z "$before_num" ]; then
+    echo "FAIL: unexpected card-formula-today format: '$before_text' (expected 今天 N <unit>)" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+else
+  if ! assert_testid_text "$ui_xml" card-formula-last "还没有记录，点 + 开始"; then
+    echo "FAIL: card-formula-today is absent but card-formula-last is not the empty-state text (expected the stats row to be hidden ONLY on a never-recorded card)" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  before_text="(no stats row: empty card)"
+  before_num=0
+  echo "      card-formula-today absent + card-formula-last = 「还没有记录，点 + 开始」 (empty card) -> before_num=0"
+fi
 tap_testid card-formula-add
 sleep 2
 if ! fresh_dump; then exit 1; fi
@@ -1035,8 +1095,26 @@ fi
 # - reused-state path (physical device): existing records may already
 #   contribute to today's sum, so assert the exact +100 delta instead
 #   ("今天 100 ml" -> "今天 200 ml" is a CORRECT refresh there).
+# AFTER the save the card HAS a record, so the stats row must be back: its
+# existence is asserted explicitly (both paths) before the value is parsed.
+if ! assert_testid_exists "$ui_xml" card-formula-today; then
+  echo "FAIL: card-formula-today missing after saving a record (stats row must be rendered once the card has a record)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
 after_text="$(text_of_testid card-formula-today)"
 after_num="$(sed -E -n 's/^今天 ([0-9]+) .*/\1/p' <<<"$after_text")"
+if [ -z "$after_num" ]; then
+  echo "FAIL: unexpected card-formula-today format after the save: '$after_text' (expected 今天 N <unit>)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+expected_num=$((before_num + 100))
+if [ "$after_num" -ne "$expected_num" ]; then
+  echo "FAIL: card-formula-today '$before_text' -> '$after_text', expected today amount $before_num + 100 = $expected_num" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
 if [ "$onboarding_ran" -eq 1 ]; then
   if ! assert_testid_text "$ui_xml" card-formula-today 100; then
     dump_fail_summary "$ui_xml"
@@ -1044,17 +1122,6 @@ if [ "$onboarding_ran" -eq 1 ]; then
   fi
   echo "      card-formula-today contains 100 (record saved + stats refreshed): OK"
 else
-  if [ -z "$before_num" ] || [ -z "$after_num" ]; then
-    echo "FAIL: unexpected card-formula-today format: '$before_text' -> '$after_text' (expected 今天 N <unit>)" >&2
-    dump_fail_summary "$ui_xml"
-    exit 1
-  fi
-  expected_num=$((before_num + 100))
-  if [ "$after_num" -ne "$expected_num" ]; then
-    echo "FAIL: card-formula-today '$before_text' -> '$after_text', expected today amount $before_num + 100 = $expected_num" >&2
-    dump_fail_summary "$ui_xml"
-    exit 1
-  fi
   echo "      card-formula-today '$before_text' -> '$after_text' (+100, record saved + stats refreshed): OK"
 fi
 
