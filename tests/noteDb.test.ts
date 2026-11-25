@@ -133,3 +133,41 @@ test('备忘录：正文内部换行原样往返', () => {
   insertNote(db, { id: 'n-1', title: '', body });
   assert.equal(getNote(db, 'n-1')!.body, body);
 });
+
+test('备忘录：对已软删的行 updateNote → 抛错且不写库（title / body / updated_at 不变）', () => {
+  const { raw, db } = freshDb();
+  insertNote(db, { id: 'n-1', title: '旧标题', body: '旧正文' });
+  softDeleteNote(db, 'n-1');
+  const before = raw
+    .prepare('SELECT title, body, updated_at FROM note WHERE id = ?')
+    .get('n-1') as { title: string; body: string; updated_at: number };
+
+  assert.throws(
+    () => updateNote(db, 'n-1', { title: '偷偷改名' }),
+    /已不存在/,
+    '对已软删的行必须拒绝更新',
+  );
+
+  const after = raw
+    .prepare('SELECT title, body, updated_at FROM note WHERE id = ?')
+    .get('n-1') as { title: string; body: string; updated_at: number };
+  assert.equal(after.title, before.title, '被拒绝的更新不能改到 title');
+  assert.equal(after.body, before.body, '被拒绝的更新不能改到 body');
+  assert.equal(after.updated_at, before.updated_at, '被拒绝的更新不能刷新 updated_at');
+});
+
+test('备忘录：对不存在的 id updateNote → 抛错（含空补丁）', () => {
+  const { db } = freshDb();
+  insertNote(db, { id: 'n-1', title: 'A', body: '' });
+
+  assert.throws(
+    () => updateNote(db, 'nope', { title: 'X' }),
+    /已不存在/,
+    '不存在的 id 必须报错而不是静默无效果',
+  );
+  assert.throws(
+    () => updateNote(db, 'nope', {}),
+    /已不存在/,
+    '空补丁也要先校验 id 是否存在',
+  );
+});

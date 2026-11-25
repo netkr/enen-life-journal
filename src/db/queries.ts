@@ -746,20 +746,33 @@ const NOTE_PATCH_COLUMNS: ReadonlyArray<readonly [keyof NotePatch, string]> = [
   ['body', 'body'],
 ];
 
-/** 按补丁更新备忘录（updated_at 总是刷新；空补丁不写库） */
+/**
+ * 按补丁更新备忘录（updated_at 总是刷新；空补丁不写库）。
+ *
+ * 先校验目标行存在且未软删，再动任何数据：对已删除 / 不存在的 id 一律抛错，
+ * 且校验在空补丁提前 return 之前——空补丁对不存在的 id 也要抛。UPDATE 语句也带上
+ * `AND is_deleted = 0` 作为双保险（本层没有影响行数可用，只能先查再改）。
+ */
 export function updateNote(db: Db, id: string, patch: NotePatch): void {
-  const sets: string[] = [];
-  const params: unknown[] = [];
-  for (const [key, column] of NOTE_PATCH_COLUMNS) {
-    const value = patch[key];
-    if (value === undefined) continue;
-    sets.push(`${column} = ?`);
-    params.push(value);
-  }
-  if (sets.length === 0) return;
-  sets.push('updated_at = ?');
-  params.push(Date.now(), id);
-  db.run(`UPDATE note SET ${sets.join(', ')} WHERE id = ?`, params);
+  const now = Date.now();
+  db.transaction(() => {
+    const row = db.get<{ is_deleted: number }>('SELECT is_deleted FROM note WHERE id = ?', [id]);
+    if (!row || row.is_deleted === 1) {
+      throw new Error('这条备忘录已不存在，可能已被删除。');
+    }
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    for (const [key, column] of NOTE_PATCH_COLUMNS) {
+      const value = patch[key];
+      if (value === undefined) continue;
+      sets.push(`${column} = ?`);
+      params.push(value);
+    }
+    if (sets.length === 0) return;
+    sets.push('updated_at = ?');
+    params.push(now, id);
+    db.run(`UPDATE note SET ${sets.join(', ')} WHERE id = ? AND is_deleted = 0`, params);
+  });
 }
 
 /** 软删备忘录（is_deleted = 1；绝不 DELETE） */
