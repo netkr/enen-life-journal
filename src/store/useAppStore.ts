@@ -19,7 +19,6 @@ import {
   listAllActivityTypes,
   listGrowthMeasurements,
   listOverviewRecords,
-  listRecordsBetween,
   listVaccineRecords,
   restoreActivityType,
   restoreCountdown,
@@ -39,6 +38,14 @@ import {
   type TypeSummary,
 } from '../db/queries.ts';
 import { computeOverview, localDayRange, type OverviewResult } from '../logic/overview.ts';
+import {
+  groupTimelineDays,
+  loadTimelinePage,
+  localMidnightMs,
+  refreshStartMs,
+  reloadTimelineRange,
+  type TimelineDay,
+} from '../logic/timelinePaging.ts';
 import type { ActivityTypeRow, RecordRow } from '../db/types.ts';
 
 /** 设置项（M5a）：持久化在 settings 表，store 启动时加载到内存 */
@@ -75,13 +82,8 @@ export function resolveClockFormat(format: AppSettings['timeFormat']): '12' | '2
   return '24';
 }
 
-/** 时间轴单日分组（M2c） */
-export interface TimelineDay {
-  /** 本地自然日，格式 YYYY-MM-DD（宝宝年龄按此日计算） */
-  dateKey: string;
-  /** 该日记录，started_at 倒序 */
-  records: RecordRow[];
-}
+/** 时间轴单日分组（M2c；分组纯函数在 src/logic/timelinePaging.ts，此处再导出） */
+export type { TimelineDay } from '../logic/timelinePaging.ts';
 
 /**
  * 「已记录，可修改 / 撤销」提示条（2026-11-23）。
@@ -138,6 +140,12 @@ export interface AppState {
   timelineTypes: ActivityTypeRow[];
   /** 时间轴：按本地自然日倒序分组（只含有记录的日期） */
   timelineDays: TimelineDay[];
+  /** 时间轴：下一页游标（已加载区间的最旧一天本地零点）；未加载过为 MAX_SAFE_INTEGER */
+  timelineCursor: number;
+  /** 时间轴：是否可能还有更早的记录 */
+  timelineHasMore: boolean;
+  /** 时间轴：是否已加载过首页（聚焦时决定「加载首页」还是「原地刷新」） */
+  timelineLoaded: boolean;
   /** 最近一次软删的记录 id（撤销窗口内可撤销），窗口外 / 无删除时为 null */
   undoId: string | null;
   /** 新增记录成功后的「已记录，可修改 / 撤销」提示条；5 秒后自动消失 */
@@ -146,8 +154,15 @@ export interface AppState {
   dismissSavedBanner: () => void;
   /** 撤销刚保存的那条记录（软删 + 清掉提示条；绝不 DELETE） */
   undoLastSaved: () => void;
-  /** 从库重读时间轴数据（进入时间轴页、删除、撤销后调用；不做缓存） */
+  /**
+   * 从库重读时间轴首页（聚焦时尚未加载过 / 删除、撤销后首次进入时调用；不做缓存）。
+   * 记录按「整天」分页读取，只加载最新一页（见 src/logic/timelinePaging.ts）。
+   */
   loadTimeline: () => void;
+  /** 时间轴：加载下一页（hasMore 为 false 或正在加载时不做任何事） */
+  loadMoreTimeline: () => void;
+  /** 时间轴：原地刷新已加载区间（聚焦、删除、撤销后；不缩回第一页） */
+  refreshTimeline: () => void;
   /** 软删一条记录（绝不 DELETE）并开启 5 秒撤销窗口，随后刷新时间轴与首页 */
   deleteRecord: (id: string) => void;
   /** 撤销最近一次软删（is_deleted 置回 0）并刷新；撤销后提示条立即消失 */
@@ -212,6 +227,9 @@ const SAVED_BANNER_MS = 5000;
 /** 撤销倒计时（模块级：定时器不属于渲染状态，不放进 store state） */
 let undoTimer: ReturnType<typeof setTimeout> | null = null;
 
+/** 时间轴「加载更多」进行中标记（防止 onEndReached 连续触发重复读库） */
+let timelineLoadingMore = false;
+
 function clearUndoTimer(): void {
   if (undoTimer !== null) {
     clearTimeout(undoTimer);
@@ -247,13 +265,6 @@ function clearNoteUndoTimer(): void {
     clearTimeout(noteUndoTimer);
     noteUndoTimer = null;
   }
-}
-
-/** 本地时区日期键 YYYY-MM-DD（时间轴按本地自然日分组） */
-function localDateKey(ms: number): string {
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 /** 新记录 id：时间戳 + 随机段（本地单机使用，无需引入 UUID 库） */
@@ -295,6 +306,9 @@ export const useAppStore = create<AppState>()((set) => ({
   liveTypeIds: [],
   timelineTypes: [],
   timelineDays: [],
+  timelineCursor: Number.MAX_SAFE_INTEGER,
+  timelineHasMore: false,
+  timelineLoaded: false,
   undoId: null,
   savedBanner: null,
   countdownUndoId: null,
@@ -368,7 +382,7 @@ export const useAppStore = create<AppState>()((set) => ({
     try {
       softDeleteRecord(getDb(), banner.recordId);
       set({ savedBanner: null });
-      useAppStore.getState().loadTimeline();
+      useAppStore.getState().refreshTimeline();
       useAppStore.getState().refresh();
     } catch (e) {
       set({ error: errorMessage(e) });
@@ -407,20 +421,67 @@ export const useAppStore = create<AppState>()((set) => ({
       // 仍要能显示类型名并可点开编辑——2026-11-23 项目管理）
       const db = getDb();
       const timelineTypes = listAllActivityTypes(db);
-      const records = listRecordsBetween(db, 0, Number.MAX_SAFE_INTEGER);
-      // SQL 已按 started_at 倒序：顺序遍历即得到「日期倒序、日内倒序」的分组
-      const timelineDays: TimelineDay[] = [];
-      let current: TimelineDay | null = null;
-      for (const r of records) {
-        const dateKey = localDateKey(r.started_at);
-        if (current === null || current.dateKey !== dateKey) {
-          current = { dateKey, records: [r] };
-          timelineDays.push(current);
-        } else {
-          current.records.push(r);
-        }
-      }
-      set({ timelineTypes, timelineDays, error: null });
+      const page = loadTimelinePage(db, Number.MAX_SAFE_INTEGER);
+      set({
+        timelineTypes,
+        timelineDays: groupTimelineDays(page.records),
+        timelineCursor: page.nextCursor,
+        timelineHasMore: page.hasMore,
+        timelineLoaded: true,
+        error: null,
+      });
+    } catch (e) {
+      set({ error: errorMessage(e) });
+    }
+  },
+
+  loadMoreTimeline: () => {
+    const { timelineHasMore, timelineCursor } = useAppStore.getState();
+    if (!timelineHasMore || timelineLoadingMore) return;
+    timelineLoadingMore = true;
+    try {
+      const db = getDb();
+      const page = loadTimelinePage(db, timelineCursor);
+      // 下一页全部早于已加载的最旧一天（游标是那天零点），直接追加分组即可
+      const moreDays = groupTimelineDays(page.records);
+      set({
+        timelineDays: [...useAppStore.getState().timelineDays, ...moreDays],
+        timelineCursor: page.nextCursor,
+        timelineHasMore: page.hasMore,
+        error: null,
+      });
+    } catch (e) {
+      set({ error: errorMessage(e) });
+    } finally {
+      timelineLoadingMore = false;
+    }
+  },
+
+  refreshTimeline: () => {
+    const state = useAppStore.getState();
+    // 尚未加载过：按首次进入处理
+    if (!state.timelineLoaded) {
+      state.loadTimeline();
+      return;
+    }
+    try {
+      const db = getDb();
+      const timelineTypes = listAllActivityTypes(db);
+      const records = reloadTimelineRange(db, refreshStartMs(state.timelineCursor, state.timelineHasMore));
+      // 已全部加载过（hasMore=false）时这次是全库重读：游标回到最旧一天的本地零点
+      // （无记录时 MAX_SAFE_INTEGER），与 loadTimelinePage 的 nextCursor 语义一致；
+      // hasMore=true 时只刷新已加载区间，游标保持不变。
+      const oldest = records[records.length - 1];
+      set({
+        timelineTypes,
+        timelineDays: groupTimelineDays(records),
+        timelineCursor: state.timelineHasMore
+          ? state.timelineCursor
+          : oldest === undefined
+            ? Number.MAX_SAFE_INTEGER
+            : localMidnightMs(oldest.started_at),
+        error: null,
+      });
     } catch (e) {
       set({ error: errorMessage(e) });
     }
@@ -435,7 +496,7 @@ export const useAppStore = create<AppState>()((set) => ({
         useAppStore.setState({ undoId: null });
       }, UNDO_WINDOW_MS);
       set({ undoId: id });
-      useAppStore.getState().loadTimeline();
+      useAppStore.getState().refreshTimeline();
       useAppStore.getState().refresh();
     } catch (e) {
       set({ error: errorMessage(e) });
@@ -449,7 +510,7 @@ export const useAppStore = create<AppState>()((set) => ({
     try {
       restoreRecord(getDb(), id);
       set({ undoId: null });
-      useAppStore.getState().loadTimeline();
+      useAppStore.getState().refreshTimeline();
       useAppStore.getState().refresh();
     } catch (e) {
       set({ error: errorMessage(e) });

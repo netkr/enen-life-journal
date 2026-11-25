@@ -279,6 +279,26 @@ export function listRecordsBetween(db: Db, fromMs: number, toMs: number): Record
   );
 }
 
+/**
+ * 时间轴分页探测：`started_at` **严格早于** beforeMs 的未软删记录，取前 limit 条。
+ *
+ * 排序与 listRecordsBetween 同一口径（started_at DESC, created_at DESC），
+ * 再用 id DESC 作为最后的确定性次序键——批量导入时多条记录的 created_at
+ * 可能落在同一毫秒，没有它同毫秒内的顺序就不确定，分页边界也就无法复现。
+ *
+ * limit 必须是正整数：非法值（0 / 负数 / 小数 / NaN）直接抛错，绝不静默绑成
+ * SQLite 的「LIMIT -1 = 无上限」——那会让「一次只读一页」的保护悄悄失效。
+ */
+export function listRecordsStartedBefore(db: Db, beforeMs: number, limit: number): RecordRow[] {
+  if (!Number.isInteger(limit) || limit <= 0) {
+    throw new Error(`时间轴分页 limit 必须是正整数（收到 ${String(limit)}）`);
+  }
+  return db.all<RecordRow>(
+    'SELECT * FROM record WHERE is_deleted = 0 AND started_at < ? ORDER BY started_at DESC, created_at DESC, id DESC LIMIT ?',
+    [beforeMs, limit],
+  );
+}
+
 /* ----------------------- 单项目记录列表（2026-11-23） ----------------------- */
 
 /**
