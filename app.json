@@ -30,6 +30,7 @@
     },
     "plugins": [
       "./plugins/withReleaseSigning",
+      "./plugins/withAndroidAbis",
       "expo-router",
       "expo-sqlite",
       "expo-font",

@@ -26,6 +26,7 @@
 #      c. apksigner verify --print-certs：证书 DN = CN=Enen Life Journal, O=Luxn, C=CN
 #      d. 交叉验证 prebuild 同步：android/app/build.gradle 里的 versionName /
 #         versionCode 必须与 app.json 一致
+#      e. APK 只含期望 ABI（arm64-v8a），多出 armeabi-v7a / x86 / x86_64 或缺项即失败
 #   5. 复制 APK 到 dist/enen-journal-v<version>-release.apk，打印绝对路径 / 体积 / SHA-256
 #   6. 打印下一步提示
 set -euo pipefail
@@ -154,6 +155,13 @@ if [ "$gradle_vc" != "$new_version_code" ] || [ "$gradle_vn" != "$app_version" ]
   exit 1
 fi
 echo "check: android/app/build.gradle versionName/versionCode match app.json (prebuild sync verified): OK"
+
+# --- 4e. APK ABI set: only the shipped ABI (arm64-v8a) ---
+if ! node scripts/check-apk-abis.ts "$APK"; then
+  echo "ERROR: APK contains unexpected or missing ABIs (expected arm64-v8a) — see plugins/withAndroidAbis.js" >&2
+  exit 1
+fi
+echo "check: APK ABI set = {arm64-v8a}: OK"
 
 # --- 5. copy to dist/ and report ---
 mkdir -p dist
