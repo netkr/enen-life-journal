@@ -5,7 +5,7 @@
  * （见文件末尾 EXPO_SQLITE_ADAPTER 说明块），也能被测试里的 node:sqlite 适配。
  */
 
-import { SCHEMA_STATEMENTS } from './schema.ts';
+import { COUNTDOWN_SCHEMA_STATEMENTS, NOTE_SCHEMA_STATEMENTS, SCHEMA_STATEMENTS } from './schema.ts';
 
 export interface Migration {
   version: number;
@@ -14,6 +14,11 @@ export interface Migration {
 
 export const MIGRATIONS: ReadonlyArray<Migration> = [
   { version: 1, statements: SCHEMA_STATEMENTS },
+  // v2（2026-11-24）：备忘 → 倒数日。只新增表 / 索引，不改 v1 的任何语句，
+  // 已有 v1 数据库跑到这里幂等升级（全部 IF NOT EXISTS）。
+  { version: 2, statements: COUNTDOWN_SCHEMA_STATEMENTS },
+  // v3（2026-11-25）：备忘 → 备忘录。只新增表 / 索引，不改 v1 / v2 的任何语句。
+  { version: 3, statements: NOTE_SCHEMA_STATEMENTS },
 ];
 
 /** 迁移 runner 需要的最小数据库接口（由调用方适配） */

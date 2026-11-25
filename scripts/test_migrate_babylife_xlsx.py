@@ -461,13 +461,18 @@ class TestBackupShape(unittest.TestCase):
     def test_top_level_keys_exactly_match_schema(self):
         self.assertEqual(
             sorted(self.backup.keys()),
-            ['activityTypes', 'appVersion', 'baby', 'exportedAt', 'format',
-             'records', 'reminders', 'schemaVersion', 'settings'])
+            ['activityTypes', 'appVersion', 'baby', 'countdowns', 'exportedAt',
+             'format', 'notes', 'records', 'reminders', 'schemaVersion',
+             'settings'])
 
     def test_app_version_string_and_settings_array(self):
         self.assertEqual(self.backup['appVersion'], '1.0.0')
         self.assertEqual(self.backup['settings'], [])
         self.assertEqual(self.backup['reminders'], [])
+        # 倒数日（2026-11-24）：迁移不产出这类内容，但字段必须在且是空数组
+        self.assertEqual(self.backup['countdowns'], [])
+        # 备忘录（2026-11-25 v3）：同上，字段必须在且是空数组
+        self.assertEqual(self.backup['notes'], [])
 
     def test_baby_has_timestamps_and_no_extra_id(self):
         baby = self.backup['baby']
@@ -518,15 +523,15 @@ class TestBackupGoldenShape(unittest.TestCase):
     处理器 + build_backup，不另写一份期望结构）产出 BackupFile，用同一规则的
     describe_shape 断言两边同形——两侧对着同一份由 App 真实产出的形状断言。
 
-    ⚠ 例外（理由必须写明）：比对时对 activityTypes / settings / reminders
-    三个数组允许迁移侧为「空」（{'array': 'empty'}）。理由：迁移不产出它们
-    （无自定义类型时 activityTypes 为空；settings / reminders 恒为空——导入
-    时这些表用库内既有值，备份里不必带），而金标准由 App 测试库产出、其中
-    它们是非空元素的形状。**非空时元素形状仍必须与金标准一致**：本用例通过
-    _h_custom 注册了一个自定义类型，activityTypes 非空 → 照常与金标准比对。
+    ⚠ 例外（理由必须写明）：比对时对 activityTypes / settings / reminders /
+    countdowns / notes 五个数组允许迁移侧为「空」（{'array': 'empty'}）。理由：迁移不产出
+    它们（无自定义类型时 activityTypes 为空；settings / reminders / countdowns /
+    notes 恒为空——导入时这些表用库内既有值，备份里不必带），而金标准由 App 测试库
+    产出、其中它们是非空元素的形状。**非空时元素形状仍必须与金标准一致**：本用例
+    通过 _h_custom 注册了一个自定义类型，activityTypes 非空 → 照常与金标准比对。
     """
 
-    ALLOW_EMPTY_KEYS = ('activityTypes', 'settings', 'reminders')
+    ALLOW_EMPTY_KEYS = ('activityTypes', 'settings', 'reminders', 'countdowns', 'notes')
 
     def setUp(self):
         mig = Migrator(TZ8)

@@ -116,6 +116,12 @@ export default function RootLayout() {
         <Stack.Screen name="activity-types" options={{ headerShown: false }} />
         {/* 单项目记录列表（2026-11-23）：点一行改，长按删；页面自绘头部 */}
         <Stack.Screen name="records/[typeId]" options={{ headerShown: false }} />
+        {/* 备忘 → 倒数日（2026-11-24）：列表页与新增 / 编辑页，页面自绘头部 */}
+        <Stack.Screen name="countdown/index" options={{ headerShown: false }} />
+        <Stack.Screen name="countdown/edit" options={{ headerShown: false }} />
+        {/* 备忘 → 备忘录（2026-11-25）：列表页与新增 / 编辑页，页面自绘头部 */}
+        <Stack.Screen name="notes/index" options={{ headerShown: false }} />
+        <Stack.Screen name="notes/edit" options={{ headerShown: false }} />
       </Stack>
       {coveringForOnboarding && (
         <View

@@ -80,3 +80,31 @@ export interface ReminderRow {
   enabled: number;
   last_fired_at: number | null;
 }
+
+/** 倒数日（备忘子项目，v2 新增表 countdown） */
+export interface CountdownRow {
+  id: string;
+  title: string;
+  /** 目标日期 'YYYY-MM-DD' */
+  target_date: string;
+  /** 1 = 起始日算第 1 天（已过去的项目显示 N+1） */
+  count_from_one: number;
+  /** 1 = 置顶（写入时保证同一时间最多一条为 1） */
+  pinned: number;
+  sort_order: number;
+  created_at: number;
+  updated_at: number;
+  /** 软删标记：1 = 已删除（本仓库不使用 DELETE 语句） */
+  is_deleted: number;
+}
+
+/** 备忘录（备忘子项目，v3 新增表 note） */
+export interface NoteRow {
+  id: string;
+  title: string;
+  body: string;
+  created_at: number;
+  updated_at: number;
+  /** 软删标记：1 = 已删除（本仓库不使用 DELETE 语句） */
+  is_deleted: number;
+}

@@ -22,11 +22,15 @@ import {
   listRecordsBetween,
   listVaccineRecords,
   restoreActivityType,
+  restoreCountdown,
+  restoreNote,
   restoreRecord,
   saveBabyProfile,
   setActivityTypeShowOnHome,
   setSetting,
   softDeleteActivityType,
+  softDeleteCountdown,
+  softDeleteNote,
   softDeleteRecord,
   updateRecord,
   type BabyProfile,
@@ -148,6 +152,25 @@ export interface AppState {
   deleteRecord: (id: string) => void;
   /** 撤销最近一次软删（is_deleted 置回 0）并刷新；撤销后提示条立即消失 */
   undoDelete: () => void;
+  /**
+   * 倒数日（2026-11-24）：最近一次软删的 id（5 秒撤销窗口内有效）。
+   * 与记录删除同口径——列表页与编辑页都走同一个 store 动作，
+   * 所以从编辑页删除、回到列表页也能看到「撤销」。
+   */
+  countdownUndoId: string | null;
+  /** 软删一条倒数日（绝不 DELETE）并开启 5 秒撤销窗口 */
+  deleteCountdown: (id: string) => void;
+  /** 撤销最近一次倒数日软删（is_deleted 置回 0） */
+  undoDeleteCountdown: () => void;
+  /**
+   * 备忘录（2026-11-25）：最近一次软删的 id（5 秒撤销窗口内有效）。
+   * 与倒数日同口径——独立计时器、同一个 UNDO_WINDOW_MS。
+   */
+  noteUndoId: string | null;
+  /** 软删一条备忘录（绝不 DELETE）并开启 5 秒撤销窗口 */
+  deleteNote: (id: string) => void;
+  /** 撤销最近一次备忘录软删（is_deleted 置回 0） */
+  undoDeleteNote: () => void;
   /** 生长曲线页：三类生长测量的未软删记录（started_at 升序），loadGrowth 时重读 */
   growthRecords: RecordRow[];
   /** 进入生长曲线页时调用：重读宝宝档案 + 三类测量点（不做缓存；在档案页设置性别返回后即为最新） */
@@ -206,6 +229,26 @@ function clearSavedTimer(): void {
   }
 }
 
+/** 倒数日撤销窗口倒计时（与记录撤销同口径，模块级） */
+let countdownUndoTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearCountdownUndoTimer(): void {
+  if (countdownUndoTimer !== null) {
+    clearTimeout(countdownUndoTimer);
+    countdownUndoTimer = null;
+  }
+}
+
+/** 备忘录撤销窗口倒计时（与记录 / 倒数日撤销同口径，模块级） */
+let noteUndoTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearNoteUndoTimer(): void {
+  if (noteUndoTimer !== null) {
+    clearTimeout(noteUndoTimer);
+    noteUndoTimer = null;
+  }
+}
+
 /** 本地时区日期键 YYYY-MM-DD（时间轴按本地自然日分组） */
 function localDateKey(ms: number): string {
   const d = new Date(ms);
@@ -254,6 +297,8 @@ export const useAppStore = create<AppState>()((set) => ({
   timelineDays: [],
   undoId: null,
   savedBanner: null,
+  countdownUndoId: null,
+  noteUndoId: null,
   growthRecords: [],
   vaccineRecords: [],
   error: null,
@@ -406,6 +451,58 @@ export const useAppStore = create<AppState>()((set) => ({
       set({ undoId: null });
       useAppStore.getState().loadTimeline();
       useAppStore.getState().refresh();
+    } catch (e) {
+      set({ error: errorMessage(e) });
+    }
+  },
+
+  deleteCountdown: (id) => {
+    try {
+      softDeleteCountdown(getDb(), id);
+      clearCountdownUndoTimer();
+      countdownUndoTimer = setTimeout(() => {
+        countdownUndoTimer = null;
+        useAppStore.setState({ countdownUndoId: null });
+      }, UNDO_WINDOW_MS);
+      set({ countdownUndoId: id });
+    } catch (e) {
+      set({ error: errorMessage(e) });
+    }
+  },
+
+  undoDeleteCountdown: () => {
+    const id = useAppStore.getState().countdownUndoId;
+    if (id === null) return;
+    clearCountdownUndoTimer();
+    try {
+      restoreCountdown(getDb(), id);
+      set({ countdownUndoId: null });
+    } catch (e) {
+      set({ error: errorMessage(e) });
+    }
+  },
+
+  deleteNote: (id) => {
+    try {
+      softDeleteNote(getDb(), id);
+      clearNoteUndoTimer();
+      noteUndoTimer = setTimeout(() => {
+        noteUndoTimer = null;
+        useAppStore.setState({ noteUndoId: null });
+      }, UNDO_WINDOW_MS);
+      set({ noteUndoId: id });
+    } catch (e) {
+      set({ error: errorMessage(e) });
+    }
+  },
+
+  undoDeleteNote: () => {
+    const id = useAppStore.getState().noteUndoId;
+    if (id === null) return;
+    clearNoteUndoTimer();
+    try {
+      restoreNote(getDb(), id);
+      set({ noteUndoId: null });
     } catch (e) {
       set({ error: errorMessage(e) });
     }

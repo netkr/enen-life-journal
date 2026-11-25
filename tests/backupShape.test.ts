@@ -99,6 +99,18 @@ function seedShapeDb(): { raw: DatabaseSync; db: Db } {
     'INSERT INTO reminder (id, type_id, kind, interval_min, at_time, enabled, last_fired_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
     ['rem-shape-1', 'formula', 'interval', 180, null, 1, null],
   );
+  // 倒数日（2026-11-24 v2）：金标准里 countdowns 的元素形状由这一行决定——
+  // Python 侧迁移不产出倒数日（允许空数组），非空时元素形状仍必须同形。
+  db.run(
+    'INSERT INTO countdown (id, title, target_date, count_from_one, pinned, sort_order, created_at, updated_at, is_deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ['cd-shape-1', '形状测试', '2027-05-20', 0, 1, 10, 8_000_000, 8_000_001, 0],
+  );
+  // 备忘录（2026-11-25 v3）：金标准里 notes 的元素形状由这一行决定——
+  // Python 侧迁移不产出备忘录（允许空数组），非空时元素形状仍必须同形。
+  db.run(
+    'INSERT INTO note (id, title, body, created_at, updated_at, is_deleted) VALUES (?, ?, ?, ?, ?, ?)',
+    ['note-shape-1', '形状测试备忘', '正文第一行\n正文第二行', 9_000_000, 9_000_001, 0],
+  );
   db.run('INSERT INTO settings (key, value) VALUES (?, ?)', ['last_export_at', '2026-03-01T00:00:00+08:00']);
   db.run('INSERT INTO settings (key, value) VALUES (?, ?)', ['theme', null]);
 

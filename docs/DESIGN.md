@@ -2,7 +2,7 @@
 
 > 本文按 `frontend-aesthetics` 技能第 4 步输出（token 提案表 + 验收清单），内容与代码一致、可复核。
 > 权威实现：`src/theme/tokens.ts`；对比度守卫：`tests/contrast.test.ts`；色彩角色守卫：`tests/themeRoles.test.ts`。
-> 最后核对：2026-11-24（第六轮：首页空卡片不再显示「今天 / 最近24小时」重复行；疫苗页逾期行图标改中性色）。
+> 最后核对：2026-11-25（第八轮：备忘 → 新增「备忘录」子项目，版式见 §6.13；第七轮为底栏「备忘」tab 与倒数日页，见 §6.12）。
 
 ## 1. 风格定位
 
@@ -342,6 +342,85 @@ all-activities / activity-types / search / data / settings / about / mine / prof
 6. **预览**：用 macOS `sips` 把同一份几何离线渲染成 `smoke-out/avatar-preview-{boy,girl,none}.png`
    （256px，不入库），并在 56px 下自检可辨识。
 
+## 6.12 备忘 / 倒数日（2026-11-24，对应 `app/(tabs)/memo.tsx`、`app/countdown/*`）
+
+**底栏**：3 个 tab（首页 / 备忘 / 我的），图标 `home-variant*` / `notebook-heart*` /
+`account*`（MaterialCommunityIcons，均在包内 glyphmap 里确认存在）。选中色
+`primary`、未选中 `textMuted`，底条 `surface` + 顶部发丝线（既有 `tabBarStyle` 不变）。
+
+**备忘页**：标题 20px bold `textPrimary`；子项目行 = surface 底 + 发丝边框 +
+`radius.xl`，44dp `group.supplement.tint` 圆底 + 24px `group.supplement.deep` 图标 +
+名称 16px semibold + 一行 13px 摘要（有数据 `textSecondary`、空态 `textMuted`），
+右侧 `chevron-right` 用 `textMuted`。没有数据时下方补一行 13px `textMuted` 空态说明。
+
+**倒数日页**：
+
+1. **置顶大卡**（`countdown-hero`）：surface 底 + 发丝边框 + `radius.xl`，左侧标题
+   20px semibold `textPrimary`、下一行 13px `textSecondary` 日期说明
+   （`起始日: 2025-4-25 星期五`）；右侧超大数字 `fontSize.hero`（40）bold
+   `group.supplement.deep` + 「天」胶囊徽标（`group.supplement.tint` 底 + 同色系深字
+   `fontSize.sm`）。今天不显示数字，直接显示「今天」。
+2. **横条列表**（`countdown-row-<id>`）：surface 底 + 发丝边框 + `radius.xl`，最小高 72，
+   左侧标题 16px semibold + 13px 日期行，右侧色块（`group.supplement.tint` 底、
+   `radius.lg`、最小宽 68）= 20px bold `group.supplement.deep` 数字 + 12px「天」。
+   用户置顶项占了大卡时，内置派生项以同样的横条行（`countdown-row-derived`，
+   不可点 / 不可删）出现在列表最上方，不会因为置顶而看不到。
+3. **新增 / 编辑页**：标题输入框与日期框沿用 `radius.md` + 发丝边框 + 最小高 44；
+   两个开关行用 surface 卡片 + `Switch`（轨道 `sunken` / `primary`，拇指 `onPrimary`）；
+   保存按钮 primary 填充 + onPrimary 文字；删除是 `danger` 文字的整行按钮，
+   点击后走自绘 `ConfirmDialog`（§6.8）。目标日期用底部滚轮（§6.10 的
+   `DateWheelSheet`，多传年份区间与 `allowFuture`）。
+
+**约束**：
+
+- 只使用既有 token（bg / surface / sunken / border / textPrimary / textSecondary /
+  textMuted / primary / primaryText / danger / onPrimary / group.supplement.*），
+  **没有新增色值**，`tests/contrast.test.ts` 的配对集合与配对数不变；
+- 不加插画 / 阴影 / 渐变 / 动效；
+- 卡片只有一层（大卡与横条卡都是 surface + 发丝边框，不套卡）；
+- 触控热区：返回键用 `hitSlop` 补偿，保存 / 删除 / 开关行最小高 ≥44dp。
+
+## 6.13 备忘录（2026-11-25，对应 `app/notes/*`）
+
+**备忘页新增一行**：子项目列表第二行「备忘录」沿用 §6.12 的行式样（surface 底 + 发丝边框 +
+`radius.xl`，44dp `group.supplement.tint` 圆底 + 24px `group.supplement.deep` 图标 +
+名称 16px semibold + 一行 13px 摘要，右侧 `chevron-right` 用 `textMuted`），图标
+`note-text-outline`。两行都没有内容时，下方补一行 13px `textMuted` 空态说明。
+
+**列表页**（`notes-screen`）：
+
+1. **头部**：与 §6.12 倒数日页完全一致——左侧「‹ 返回」16px `primaryText`（`hitSlop`
+   补偿），中间标题「备忘录」18px bold `textPrimary`，右侧 48dp 占位保持标题居中。
+2. **卡片**（`note-row-<id>`）：surface 底 + 发丝边框 + `radius.xl`，最小高 72，
+   内边距 16 / 12。第一行显示标题 16px semibold `textPrimary` 单行；第二行预览 13px
+   `textSecondary` 单行（没有预览时不渲染）；右下角最后修改时间 12px `textMuted`、
+   `tabular-nums`，右对齐（今天 `HH:mm`，其他 `M-D HH:mm`）。
+3. **新增按钮**：右下角圆形 FAB 56dp，`group.supplement.tint` 底 + 发丝边框 +
+   24px `group.supplement.deep` 的「＋」，离底 `insets.bottom + spacing.xl`（撤销条
+   出现时上移一条，避免遮挡），列表内容底部留出空白避免最后一张卡被挡住。
+4. **空态**：13px `textMuted`，一行说明「还没有备忘录。点右下角 ＋ 记一条。」。
+5. **删除**：长按 → 自绘 `ConfirmDialog`（§6.8，红色「删除」）→ 软删 → `UndoBar`
+   （与倒数日 / 记录删除同一份组件与 testID）。
+
+**新增 / 编辑页**（`note-edit-screen`）：头部同 §6.12 编辑页（返回 + 居中标题 +
+48dp 占位）。标题输入框沿用 `radius.md` + 发丝边框 + 最小高 48，16px；
+正文多行输入框同样 `radius.md` + 发丝边框，最小高 200、`flexGrow` 撑满剩余空间，
+`textAlignVertical: 'top'`。保存按钮 primary 填充 + onPrimary 文字（最小高 48）；
+删除是 `danger` 文字的整行按钮（最小高 48），点击后走自绘 `ConfirmDialog`。
+键盘弹出时用 `KeyboardAvoidingView`（iOS 与 Android 均为 `padding`），让输入区与
+保存按钮保持在可视区内。Android 在本项目的 targetSdk 36 / edge-to-edge 下，键盘弹出
+时窗口不会自动缩小，因此不能依赖窗口 resize。条目已被删（id 不存在）时只显示
+`danger` 错误文案，不渲染表单。
+
+**约束**：
+
+- 只使用既有 token（bg / surface / border / textPrimary / textSecondary / textMuted /
+  primary / primaryText / danger / onPrimary / group.supplement.*），**没有新增色值**，
+  `tests/contrast.test.ts` 的配对集合与配对数不变；
+- 不加插画 / 阴影 / 渐变 / 动效（FAB 用 tint 底 + 发丝边框区分层次，不加 elevation）；
+- 卡片只有一层（surface + 发丝边框，不套卡）；
+- 触控热区：返回键 `hitSlop` 补偿，保存 / 删除最小高 ≥48dp，FAB 56dp。
+
 ## 7. 本次不做
 
 - 不换品牌色（primary #C33F58 与色相不动），不加新色相（danger 是语义色，非品牌调整）。
@@ -371,3 +450,7 @@ all-activities / activity-types / search / data / settings / about / mine / prof
 13. 宝宝头像三种形象 —— 颜色集中在 `src/components/babyAvatarShapes.ts`，`tokens.ts` 未改
     （`tests/contrast.test.ts` 配对数不变）；离线预览 `smoke-out/avatar-preview-{boy,girl,none}.png`；
     首页 `hero-avatar` 的无障碍文案为「男宝头像 / 女宝头像 / 宝宝头像」。
+14. 备忘 / 倒数日版式与计数 —— `npm test`（`tests/countdown.test.ts`：日期差 / 闰年 / 跨年 /
+    今天 / 未来 / 本地自然日 / 标题校验 / 派生项，每条校验都配负例）；数据库与备份契约见
+    `tests/countdownDb.test.ts`（旧备份缺 `countdowns` 仍可导入）与 `tests/migrations.test.ts`
+    （v1→v2 升级不动旧数据）；模拟器冒烟新增备忘 tab → 倒数日 → 新增一条。

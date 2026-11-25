@@ -996,8 +996,10 @@ def build_backup(exported_at, app_version, now_ms, migrator, baby_name):
       ——这是「该档案在导入端何时成立」的语义，不是任何源数据的伪造；
     - 动态自定义类型补全 BackupActivityType 的全部字段（groupKey='custom'、
       sortOrder 从 1000 起排在全部内置类型之后、showOnHome=1 便于导入后补记）；
-    - 顶层只保留 schema 里的 9 个键：generator / source 等溯源信息只进
-      migration-report.txt，不进备份 JSON（BackupFile 没有这些字段）。
+    - 顶层只保留 schema 里的 11 个键（含 2026-11-24 新增的 countdowns、
+      2026-11-25 新增的 notes）：
+      generator / source 等溯源信息只进 migration-report.txt，不进备份 JSON
+      （BackupFile 没有这些字段）。
     """
     records = sorted(migrator.records, key=lambda r: (r['startedAt'], r['_seq']))
     for i, rec in enumerate(records, 1):
@@ -1042,6 +1044,16 @@ def build_backup(exported_at, app_version, now_ms, migrator, baby_name):
         'records': records,
         'reminders': [],
         'settings': [],
+        # 倒数日（2026-11-24 v2）：源数据里没有这类业务内容，恒为空数组。
+        # 字段必须存在且为空数组：App 侧 BackupFile 有 countdowns 字段（可缺省），
+        # 金标准 tests/golden/backup-min.shape.json 里它是「非空元素形状」，
+        # Python 侧按 ALLOW_EMPTY_KEYS 例外与金标准比对（见 test_migrate_...）。
+        'countdowns': [],
+        # 备忘录（2026-11-25 v3）：源数据里没有这类业务内容，恒为空数组。
+        # 字段必须存在且为空数组：App 侧 BackupFile 有 notes 字段（可缺省），
+        # 金标准 tests/golden/backup-min.shape.json 里它是「非空元素形状」，
+        # Python 侧按 ALLOW_EMPTY_KEYS 例外与金标准比对（见 test_migrate_...）。
+        'notes': [],
     }
 
 

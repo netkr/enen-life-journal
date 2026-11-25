@@ -34,13 +34,24 @@ import type { Db } from '../db/db.ts';
 import type {
   ActivityTypeRow,
   BabyProfileRow,
+  CountdownRow,
   MetricKind,
+  NoteRow,
   RecordRow,
   ReminderRow,
 } from '../db/types.ts';
+import { isValidCountdownDate } from './countdown.ts';
 import { BUILTIN_ACTIVITY_TYPES } from '../db/seed.ts';
 
-/** 备份格式标识与 schema 版本（schemaVersion 变更意味着结构不兼容） */
+/**
+ * 备份格式标识与 schema 版本（schemaVersion 变更意味着结构不兼容）。
+ *
+ * 2026-11-24 新增 countdowns、2026-11-25 新增 notes 字段后**都不升版本**：
+ * parseBackup 对 schemaVersion 做的是全等校验（`!== 1` 即拒绝），升到 2 会让
+ * 用户手里的全部旧备份（v1）导入失败——那正是「换机不丢数据」最怕的情况。
+ * countdowns / notes 都是可缺省字段（缺失视为空数组），对旧备份与旧 App 都
+ * 向后兼容，因此结构上不是不兼容变更，版本保持 1。
+ */
 export const BACKUP_FORMAT = 'enen-life-journal-backup' as const;
 export const BACKUP_SCHEMA_VERSION = 1 as const;
 
@@ -112,6 +123,35 @@ export interface BackupSetting {
   value: string | null;
 }
 
+/**
+ * 倒数日（2026-11-24：备忘子项目）。
+ * 与 DB 行一一对应（camelCase），含已软删的行（备份的职责是完整）。
+ */
+export interface BackupCountdown {
+  id: string;
+  title: string;
+  targetDate: string;
+  countFromOne: 0 | 1;
+  pinned: 0 | 1;
+  sortOrder: number;
+  createdAt: number;
+  updatedAt: number;
+  isDeleted: 0 | 1;
+}
+
+/**
+ * 备忘录（2026-11-25：备忘子项目）。
+ * 与 DB 行一一对应（camelCase），含已软删的行（备份的职责是完整）。
+ */
+export interface BackupNote {
+  id: string;
+  title: string;
+  body: string;
+  createdAt: number;
+  updatedAt: number;
+  isDeleted: 0 | 1;
+}
+
 /** 备份文件顶层结构 */
 export interface BackupFile {
   format: typeof BACKUP_FORMAT;
@@ -123,6 +163,10 @@ export interface BackupFile {
   records: BackupRecord[];
   reminders: BackupReminder[];
   settings: BackupSetting[];
+  /** 倒数日：旧备份没有这个字段 → parseBackup 视为空数组（见 parseBackup 注释） */
+  countdowns: BackupCountdown[];
+  /** 备忘录：旧备份没有这个字段 → parseBackup 视为空数组（同上） */
+  notes: BackupNote[];
 }
 
 /* ------------------------------ 构造 ------------------------------ */
@@ -133,7 +177,8 @@ export interface BackupFile {
  * - activityTypes：只含自定义类型（is_builtin = 0 或 user_modified = 1），
  *   内置类型的定义由 App 自己 seed（与 M2 的约定一致）；**含已软删的自定义
  *   类型**——它们的记录可能仍在（只软删铁律），丢了类型定义记录就没法归档；
- * - records / reminders / settings：全量（records 含 is_deleted=1 的行）。
+ * - records / reminders / settings / countdowns / notes：全量（records、countdowns
+ *   与 notes 含 is_deleted = 1 的行）。
  * 全部查询用 ? 参数化。
  */
 export function buildBackup(db: Db, appVersion: string): BackupFile {
@@ -145,6 +190,8 @@ export function buildBackup(db: Db, appVersion: string): BackupFile {
   const recordRows = db.all<RecordRow>('SELECT * FROM record');
   const reminderRows = db.all<ReminderRow>('SELECT * FROM reminder');
   const settingRows = db.all<BackupSetting>('SELECT * FROM settings');
+  const countdownRows = db.all<CountdownRow>('SELECT * FROM countdown ORDER BY sort_order ASC');
+  const noteRows = db.all<NoteRow>('SELECT * FROM note ORDER BY updated_at DESC, created_at DESC, id ASC');
 
   const flag = (v: number): 0 | 1 => (v === 1 ? 1 : 0);
 
@@ -209,6 +256,25 @@ export function buildBackup(db: Db, appVersion: string): BackupFile {
       lastFiredAt: r.last_fired_at,
     })),
     settings: settingRows.map((s) => ({ key: s.key, value: s.value })),
+    countdowns: countdownRows.map((c) => ({
+      id: c.id,
+      title: c.title,
+      targetDate: c.target_date,
+      countFromOne: flag(c.count_from_one),
+      pinned: flag(c.pinned),
+      sortOrder: c.sort_order,
+      createdAt: c.created_at,
+      updatedAt: c.updated_at,
+      isDeleted: flag(c.is_deleted),
+    })),
+    notes: noteRows.map((n) => ({
+      id: n.id,
+      title: n.title,
+      body: n.body,
+      createdAt: n.created_at,
+      updatedAt: n.updated_at,
+      isDeleted: flag(n.is_deleted),
+    })),
   };
 }
 
@@ -251,6 +317,10 @@ export interface ExportSummary {
   settingCount: number;
   /** 是否携带宝宝档案 */
   hasBaby: boolean;
+  /** 倒数日条数（含已软删的行） */
+  countdownCount: number;
+  /** 备忘录条数（含已软删的行） */
+  noteCount: number;
 }
 
 /** 导出摘要（纯计算，不查库；与 summarizeBackup 对应，供导出后的结果展示） */
@@ -261,6 +331,8 @@ export function summarizeExport(backup: BackupFile): ExportSummary {
     reminderCount: backup.reminders.length,
     settingCount: backup.settings.length,
     hasBaby: backup.baby !== null,
+    countdownCount: backup.countdowns.length,
+    noteCount: backup.notes.length,
   };
 }
 
@@ -298,6 +370,8 @@ function composeErrors(
   typeErrors: string[],
   reminderErrors: string[],
   settingErrors: string[],
+  countdownErrors: string[] = [],
+  noteErrors: string[] = [],
 ): string[] {
   const out = [...structural];
   if (recordErrors.length > MAX_ITEM_ERRORS) {
@@ -313,6 +387,18 @@ function composeErrors(
     out.push(...typeErrors);
   }
   out.push(...reminderErrors, ...settingErrors);
+  if (countdownErrors.length > MAX_ITEM_ERRORS) {
+    out.push(...countdownErrors.slice(0, MAX_ITEM_ERRORS));
+    out.push(`……另有 ${countdownErrors.length - MAX_ITEM_ERRORS} 条倒数日错误未逐条列出`);
+  } else {
+    out.push(...countdownErrors);
+  }
+  if (noteErrors.length > MAX_ITEM_ERRORS) {
+    out.push(...noteErrors.slice(0, MAX_ITEM_ERRORS));
+    out.push(`……另有 ${noteErrors.length - MAX_ITEM_ERRORS} 条备忘录错误未逐条列出`);
+  } else {
+    out.push(...noteErrors);
+  }
   return out;
 }
 
@@ -329,6 +415,8 @@ export function parseBackup(text: string): ParseBackupResult {
   const typeErrors: string[] = [];
   const reminderErrors: string[] = [];
   const settingErrors: string[] = [];
+  const countdownErrors: string[] = [];
+  const noteErrors: string[] = [];
 
   let parsed: unknown;
   try {
@@ -485,7 +573,65 @@ export function parseBackup(text: string): ParseBackupResult {
     });
   }
 
-  const errors = composeErrors(structural, recordErrors, typeErrors, reminderErrors, settingErrors);
+  // countdowns（2026-11-24 新增；**可缺省**：旧备份没有这个字段 → 视为空数组，
+  // 保证「导入旧备份」仍然成功。一旦出现就必须是数组，元素逐字段校验。）
+  if (root.countdowns !== undefined && !Array.isArray(root.countdowns)) {
+    structural.push('countdowns 必须是数组（旧备份可以没有这个字段）');
+  } else if (Array.isArray(root.countdowns)) {
+    root.countdowns.forEach((item, i) => {
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+        countdownErrors.push(`countdowns[${i}]：必须是对象`);
+        return;
+      }
+      const c = item as Record<string, unknown>;
+      if (!isNonEmptyStr(c.id)) countdownErrors.push(`countdowns[${i}]：缺少 id（或不是非空字符串）`);
+      // 标题只要求非空：长度上限是 App 内录入的限制，不拿它拒绝用户手里的旧备份
+      if (!isNonEmptyStr(c.title)) countdownErrors.push(`countdowns[${i}]：缺少 title（或不是非空字符串）`);
+      if (!isStr(c.targetDate) || !isValidCountdownDate(c.targetDate)) {
+        countdownErrors.push(
+          `countdowns[${i}]：targetDate 必须是真实存在的 YYYY-MM-DD，实际 ${JSON.stringify(c.targetDate)}`,
+        );
+      }
+      if (!is01(c.countFromOne)) countdownErrors.push(`countdowns[${i}]：countFromOne 必须是 0 或 1`);
+      if (!is01(c.pinned)) countdownErrors.push(`countdowns[${i}]：pinned 必须是 0 或 1`);
+      if (!isInt(c.sortOrder)) countdownErrors.push(`countdowns[${i}]：sortOrder 必须是整数`);
+      if (!isInt(c.createdAt)) countdownErrors.push(`countdowns[${i}]：createdAt 必须是整数毫秒`);
+      if (!isInt(c.updatedAt)) countdownErrors.push(`countdowns[${i}]：updatedAt 必须是整数毫秒`);
+      if (!is01(c.isDeleted)) countdownErrors.push(`countdowns[${i}]：isDeleted 必须是 0 或 1`);
+    });
+  }
+
+  // notes（2026-11-25 新增；**可缺省**：旧备份没有这个字段 → 视为空数组，
+  // 保证「导入旧备份」仍然成功。一旦出现就必须是数组，元素逐字段校验。
+  // title / body 允许空串：长度与「不能都为空」是 App 内录入的限制，
+  // 不拿它拒绝用户手里的旧备份。
+  if (root.notes !== undefined && !Array.isArray(root.notes)) {
+    structural.push('notes 必须是数组（旧备份可以没有这个字段）');
+  } else if (Array.isArray(root.notes)) {
+    root.notes.forEach((item, i) => {
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+        noteErrors.push(`notes[${i}]：必须是对象`);
+        return;
+      }
+      const n = item as Record<string, unknown>;
+      if (!isNonEmptyStr(n.id)) noteErrors.push(`notes[${i}]：缺少 id（或不是非空字符串）`);
+      if (!isStr(n.title)) noteErrors.push(`notes[${i}]：title 必须是字符串`);
+      if (!isStr(n.body)) noteErrors.push(`notes[${i}]：body 必须是字符串`);
+      if (!isInt(n.createdAt)) noteErrors.push(`notes[${i}]：createdAt 必须是整数毫秒`);
+      if (!isInt(n.updatedAt)) noteErrors.push(`notes[${i}]：updatedAt 必须是整数毫秒`);
+      if (!is01(n.isDeleted)) noteErrors.push(`notes[${i}]：isDeleted 必须是 0 或 1`);
+    });
+  }
+
+  const errors = composeErrors(
+    structural,
+    recordErrors,
+    typeErrors,
+    reminderErrors,
+    settingErrors,
+    countdownErrors,
+    noteErrors,
+  );
   if (errors.length > 0) return { ok: false, errors };
 
   // 校验已逐字段通过，此处才把原始 JSON 收敛为 BackupFile（validate-then-cast）
@@ -501,6 +647,10 @@ export function parseBackup(text: string): ParseBackupResult {
       records: root.records as unknown as BackupRecord[],
       reminders: root.reminders as unknown as BackupReminder[],
       settings: root.settings as unknown as BackupSetting[],
+      countdowns: Array.isArray(root.countdowns)
+        ? (root.countdowns as unknown as BackupCountdown[])
+        : [],
+      notes: Array.isArray(root.notes) ? (root.notes as unknown as BackupNote[]) : [],
     },
   };
 }
@@ -571,6 +721,30 @@ ON CONFLICT(id) DO UPDATE SET
 const SETTING_UPSERT_SQL = `INSERT INTO settings (key, value) VALUES (?, ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value`;
 
+const COUNTDOWN_UPSERT_SQL = `INSERT INTO countdown (
+  id, title, target_date, count_from_one, pinned, sort_order,
+  created_at, updated_at, is_deleted
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+  title = excluded.title,
+  target_date = excluded.target_date,
+  count_from_one = excluded.count_from_one,
+  pinned = excluded.pinned,
+  sort_order = excluded.sort_order,
+  created_at = excluded.created_at,
+  updated_at = excluded.updated_at,
+  is_deleted = excluded.is_deleted`;
+
+const NOTE_UPSERT_SQL = `INSERT INTO note (
+  id, title, body, created_at, updated_at, is_deleted
+) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+  title = excluded.title,
+  body = excluded.body,
+  created_at = excluded.created_at,
+  updated_at = excluded.updated_at,
+  is_deleted = excluded.is_deleted`;
+
 /**
  * baby 的 upsert 是「字段级非空合并」，不是整行覆盖（语义见文件头与
  * restoreBackup 的注释；迁移产出的备份总带 baby，但可空字段常为 null，
@@ -604,7 +778,7 @@ ON CONFLICT(id) DO UPDATE SET
  * 把备份合并进库（按 id upsert，见文件头的语义说明）。
  *
  * - 顺序：先 activityTypes（保证 records 的 type_id 可归属），再 records、
- *   reminders、settings，最后 baby；
+ *   reminders、settings、countdowns、notes，最后 baby；
  * - 备份里没有的现有行一律保留；绝不 DELETE；
  * - 整个恢复包在一个事务里：任何一条失败整体回滚，库里不会留下半份备份；
  * - baby 为 null（备份没带档案）时**保留**库里现有档案，不覆盖为空；
@@ -660,6 +834,22 @@ export function restoreBackup(db: Db, backup: BackupFile): RestoreResult {
 
     for (const s of backup.settings) {
       db.run(SETTING_UPSERT_SQL, [s.key, s.value]);
+    }
+
+    // 倒数日：按 id upsert 合并，备份里没有的现有条目原样保留（绝不 DELETE）。
+    // 置顶「同一时间最多一个」由 App 写入时保证；导入按备份原样恢复（软删行也恢复）。
+    for (const c of backup.countdowns) {
+      db.run(COUNTDOWN_UPSERT_SQL, [
+        c.id, c.title, c.targetDate, c.countFromOne, c.pinned, c.sortOrder,
+        c.createdAt, c.updatedAt, c.isDeleted,
+      ]);
+    }
+
+    // 备忘录：按 id upsert 合并，备份里没有的现有条目原样保留（绝不 DELETE）。
+    for (const n of backup.notes) {
+      db.run(NOTE_UPSERT_SQL, [
+        n.id, n.title, n.body, n.createdAt, n.updatedAt, n.isDeleted,
+      ]);
     }
 
     if (backup.baby !== null) {

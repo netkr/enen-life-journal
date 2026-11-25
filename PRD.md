@@ -544,6 +544,101 @@
 
 ---
 
+### 4.13 备忘 / 倒数日（2026-11-24）
+
+**入口**：底栏第二个 tab「备忘」（首页 / 备忘 / 我的）。备忘页是子项目入口列表，
+目前有「倒数日」与「备忘录」两项（备忘录见 §4.14）；结构按「每个子项目 = 图标 +
+名称 + 一行摘要 + 目标路由」组织，以后新增子项目只追加一条定义。
+
+**倒数日页结构**（参考第三方 App 的信息架构，视觉沿用本 App token，见
+`docs/DESIGN.md §6.12`）：
+
+1. **置顶大卡**：左侧标题 + 日期说明行（`起始日: 2025-4-25 星期五`），右侧超大数字 +
+   「天」小徽标。
+2. **横条列表**：其余条目，每行一张卡片：左侧标题 + 日期说明，右侧色块显示大数字 +「天」。
+3. **新增 / 编辑页**：标题、目标日期（年 / 月 / 日滚轮，可往后选 10 年）、
+   「起始日算第 1 天」开关、「置顶」开关、保存、删除。
+
+**计数口径（唯一权威，实现 `src/logic/countdown.ts`，全部有单测与负例）**
+
+- 全部按**本地自然日**计算（不受时分影响），日期差复用 `age.ts` 的 `ymdDayNumber`
+  ——与疫苗页「逾期 N 天」是同一个日期差函数。
+- 目标日**已过去** N 天：默认「`<标题>已经 N 天`」；开了「起始日算第 1 天」→
+  「`<标题>第 N+1 天`」。
+- 目标日**在未来** N 天：统一写「`距<标题>还有 N 天`」。
+- 目标日**就是今天**：「`<标题>就是今天`」，不显示大数字。
+- **内置派生项「`<宝宝名>出生第 N 天`」**：由 `baby_profile.birthday_date` 推出，
+  N = 相差天数 + 1（出生当天算第 1 天）；**不入库、不可删、不可改标题**；
+  生日未填 / 脏数据 / 晚于今天时不显示。用户没有设置其他置顶时它默认置顶。
+
+**数据与删除**
+
+- 用户自建项入库（迁移 **v2** 新增 `countdown` 表：id / title / target_date /
+  count_from_one / pinned / sort_order / created_at / updated_at / is_deleted）。
+  迁移全部 `IF NOT EXISTS`，已有 v1 库可直接升级，v1 数据不受影响。
+- 删除一律**软删**（`is_deleted = 1`）+ 5 秒撤销条，与既有记录删除同一套交互与口径。
+- 置顶：同一时间最多一个（写库时在同一事务里清掉其他置顶）。
+
+**备份契约**
+
+- JSON 备份新增 `countdowns` 数组（含已软删的行）。
+- **旧备份没有 `countdowns` 字段时仍可导入**（视为空数组）——这是兼容性要求，
+  有专门测试。
+- 导入仍按 id upsert 合并、不删除现有条目；`schemaVersion` 保持 1（理由：字段可缺省，
+  升版本会让用户手里的旧备份被 `parseBackup` 的全等校验拒绝）。
+- CSV 导出**不含**倒数日：CSV 的定位是「记录类数据给人看 / 给 Excel 用」，
+  倒数日属于备忘类内容，由 JSON 备份完整承载。
+
+---
+
+### 4.14 备忘录（2026-11-25）
+
+**入口**：备忘页（底栏第二个 tab）子项目列表的第二行「备忘录」，图标
+`note-text-outline`，路由 `/notes`；摘要由 `memoNoteSummary` 给出
+（`共 N 条 · 最近：<最近修改那条的显示标题>`），没有条目时显示
+「还没有备忘录，点进去添加」。备忘页底部的空态说明只在倒数日与备忘录都没有内容时出现。
+
+**列表页**（`/notes`）：自绘头部（返回 + 标题「备忘录」），下面每条一张卡片：
+
+1. 第一行 = 显示标题（单行，粗体）；
+2. 第二行 = 预览（单行省略；没有可用预览行时整行不渲染）；
+3. 右下角 = 最后修改时间（今天只显示时:分，其他日期显示「月-日 时:分」），
+   钟点格式遵守用户的 12 / 24 小时设置（复用 `formatClock`）。
+
+点击一行进编辑页，长按一行 → 自绘确认框（红色「删除」）→ 软删 → 5 秒撤销条；
+右下角「＋」进新增页。空态提示「还没有备忘录。点右下角 ＋ 记一条。」。
+排序**直接用 `listNotes` 的顺序：最近修改在前**（`updated_at` 倒序，同值按
+`created_at` 倒序、`id` 升序，因此顺序确定）。
+
+**新增 / 编辑页**（`/notes/edit`）：标题单行输入（可不填）、正文多行输入、保存；
+编辑已有条目时另有删除按钮（确认框 → 软删 → 返回列表并出现撤销条）。
+标题 / 正文输入框的 `maxLength` 与校验上限取自同一份常量，保存失败时在页面内显示
+错误文案且不写库。键盘弹出时输入区与保存按钮不被遮住。
+
+**校验规则（唯一权威口径：`src/logic/note.ts`，全部有单测与负例）**
+
+- 标题与正文**不能都为空**（各自先 trim 再判断）；
+- 标题 ≤ **50 个码点**、正文 ≤ **5000 个码点**（按 Unicode 码点计数，emoji 不被拆半）；
+- 显示标题：标题非空则用它；否则取正文第一行非空行（超过 30 码点截断加「…」）；
+  两者都空时显示「无标题」。
+
+**数据与删除**
+
+- 迁移 **v3** 新增 `note` 表：id / title / body / created_at / updated_at / is_deleted。
+  迁移全部 `IF NOT EXISTS`，已有库可直接升级，旧数据不受影响。
+- 删除一律**软删**（`is_deleted = 1`）+ 5 秒撤销条，与既有记录 / 倒数日删除同一套交互与口径
+  （不使用 `DELETE`）。
+
+**备份契约**
+
+- JSON 备份新增 `notes` 数组（**含已软删的行**）。
+- **旧备份没有 `notes` 字段时仍可导入**（视为空数组）——兼容性要求，有专门测试。
+- 导入仍按 id upsert 合并、不删除现有条目；`schemaVersion` 保持 1（理由同 §4.13：
+  字段可缺省，升版本会让用户手里的旧备份被 `parseBackup` 的全等校验拒绝）。
+- CSV 导出**不含**备忘录（同 §4.13 的定位理由）。
+
+---
+
 ## 5. 数据模型（SQLite）
 
 **单档案（D2）**：不设 `baby_id` 外键，宝宝信息为单行表。
@@ -575,6 +670,17 @@ record(id TEXT PK, type_id TEXT,
 
 reminder(id TEXT PK, type_id TEXT NULL, kind, interval_min / at_time, enabled, last_fired_at)
 settings(key TEXT PK, value TEXT)
+countdown(id TEXT PK,                        -- v2（2026-11-24，备忘 → 倒数日）
+          title TEXT NOT NULL,
+          target_date TEXT NOT NULL,          -- 'YYYY-MM-DD'
+          count_from_one INT NOT NULL DEFAULT 0,   -- 起始日算第 1 天
+          pinned INT NOT NULL DEFAULT 0,           -- 同一时间最多一个
+          sort_order INT NOT NULL,
+          created_at, updated_at, is_deleted INT NOT NULL DEFAULT 0)
+note(id TEXT PK,                             -- v3（2026-11-25，备忘 → 备忘录）
+     title TEXT NOT NULL,                    -- 可为空串（显示标题回退正文首行）
+     body TEXT NOT NULL,
+     created_at, updated_at, is_deleted INT NOT NULL DEFAULT 0)
 schema_version → PRAGMA user_version
 ```
 
@@ -582,7 +688,7 @@ schema_version → PRAGMA user_version
 >
 > 修改 schema 时**必须同步三处**：本文档的简写块 / `src/db/schema.ts` / `tests/migrations.test.ts`。否则会出现“文档与实现悄悄漂移”——这是本项目明确要避免的一类问题。
 
-**索引**`[借鉴]`：`record(type_id, started_at)`、`record(started_at)`、`record(is_deleted)`。
+**索引**`[借鉴]`：`record(type_id, started_at)`、`record(started_at)`、`record(is_deleted)`、`countdown(sort_order)`、`countdown(is_deleted)`、`note(updated_at)`、`note(is_deleted)`。
 
 **实现约定（已落地）**：
 - `activity_type.show_on_home`：首页默认展示哪些活动卡片（1 = 显示）。预置的 23 项里有 **12 项**为 1，见 §4.2「首页默认展示分组」。
@@ -698,6 +804,9 @@ schema_version → PRAGMA user_version
 ├─ 生长曲线（WHO 2006）
 ├─ 搜索
 └─ 首页设置 / 自定义项目
+备忘 (Tab)
+├─ 倒数日（置顶大卡 + 横条列表 + 新增 / 编辑页）
+└─ 备忘录（列表 + 新增 / 编辑页，最近修改在前）
 我的 (Tab)
 ├─ 宝宝档案（单档案编辑）
 ├─ 各页面设置

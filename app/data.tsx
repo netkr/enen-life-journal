@@ -126,7 +126,11 @@ export default function DataScreen() {
       );
       // 先把可核对的结果上屏，再拉起系统分享：用户在分享面板里点取消 /
       // 直接关闭面板，都不影响已写好的文件与结果展示
-      setJsonResult(`已生成备份：${summary.recordCount} 条记录 · ${kbText(file.sizeBytes)}`);
+      setJsonResult(
+        `已生成备份：${summary.recordCount} 条记录 · ${kbText(file.sizeBytes)}`
+          + (summary.countdownCount > 0 ? ` · 倒数日 ${summary.countdownCount} 条` : '')
+          + (summary.noteCount > 0 ? ` · 备忘录 ${summary.noteCount} 条` : ''),
+      );
       setSetting(db, LAST_EXPORT_KEY, new Date().toISOString());
       setNeedReminder(false);
       Sharing.shareAsync(file.uri, { mimeType: 'application/json', dialogTitle: '分享完整备份' }).catch(() => {

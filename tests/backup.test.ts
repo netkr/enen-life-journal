@@ -15,9 +15,11 @@ import {
   parseBackup,
   restoreBackup,
   summarizeBackup,
+  summarizeExport,
   type BackupBaby,
   type BackupFile,
 } from '../src/logic/backup.ts';
+import { getNote, insertNote, listNotes, softDeleteNote } from '../src/db/queries.ts';
 import { buildAllCsvFiles } from '../src/logic/csv.ts';
 import { zipFiles } from '../src/logic/zip.ts';
 
@@ -676,6 +678,8 @@ function babyOnlyBackupJson(baby: BackupBaby | null): string {
     records: [],
     reminders: [],
     settings: [],
+    countdowns: [],
+    notes: [],
   } satisfies BackupFile);
 }
 
@@ -755,4 +759,139 @@ test('baby 合并：本机无档案时带档案的备份正常写入（迁移路
     created_at: 1_000, // 首次插入没有本机值可比 → 全部取备份值
     updated_at: 1_001,
   });
+});
+
+/* ------------------------------ 备忘录（2026-11-25 v3） ------------------------------ */
+
+/** 只带 notes 的最小合法备份 JSON 文本（其余数组为空即可通过严格解析） */
+function notesOnlyBackupJson(notes: unknown): string {
+  return JSON.stringify({
+    format: BACKUP_FORMAT,
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    exportedAt: '2026-11-25T00:00:00.000Z',
+    appVersion: '1.0.0-test',
+    baby: null,
+    activityTypes: [],
+    records: [],
+    reminders: [],
+    settings: [],
+    countdowns: [],
+    notes,
+  });
+}
+
+test('备份：notes 进 JSON（含已软删行），往返恢复后字段一字不差', () => {
+  const src = freshAppDb();
+  insertNote(src.db, { id: 'n-1', title: '会议记录', body: '第一行\n第二行' });
+  insertNote(src.db, { id: 'n-2', title: '', body: '只有正文的备忘' });
+  softDeleteNote(src.db, 'n-2');
+
+  const backup = buildBackup(src.db, '1.0.0-test');
+  assert.equal(backup.notes.length, 2, '软删行也必须进备份');
+  assert.deepEqual(
+    // 导出顺序不是备份契约（buildBackup 按 updated_at 倒序），比较前按 id 排序
+    [...backup.notes].sort((a, b) => a.id.localeCompare(b.id)).map((n) => [n.id, n.isDeleted]),
+    [
+      ['n-1', 0],
+      ['n-2', 1],
+    ],
+  );
+  assert.deepEqual(backup.notes.find((n) => n.id === 'n-2')!.body, '只有正文的备忘');
+
+  // 导出的文本能原样再解析（与 App 的导入路径同一入口）
+  const parsed = parseBackup(JSON.stringify(backup));
+  assert.ok(parsed.ok, parsed.ok ? '' : JSON.stringify(parsed.errors));
+  if (!parsed.ok) return;
+
+  const dst = freshAppDb();
+  restoreBackup(dst.db, parsed.backup);
+  const restored = dst.raw
+    .prepare('SELECT id, title, body, is_deleted FROM note ORDER BY id ASC')
+    .all() as Array<{ id: string; title: string; body: string; is_deleted: number }>;
+  assert.deepEqual(
+    restored.map((r) => ({ id: r.id, title: r.title, body: r.body, isDeleted: r.is_deleted })),
+    [
+      { id: 'n-1', title: '会议记录', body: '第一行\n第二行', isDeleted: 0 },
+      { id: 'n-2', title: '', body: '只有正文的备忘', isDeleted: 1 },
+    ],
+  );
+});
+
+test('备份兼容：旧备份没有 notes 字段 → 仍解析成功且视为空数组（不报错）', () => {
+  const { db } = freshAppDb();
+  const json = notesOnlyBackupJson(undefined);
+  assert.ok(!json.includes('"notes"'), '这份 JSON 模拟旧备份：确实没有该字段');
+  const parsed = parseBackup(json);
+  assert.ok(parsed.ok, `旧备份必须仍可导入：${parsed.ok ? '' : JSON.stringify(parsed.errors)}`);
+  if (!parsed.ok) return;
+  assert.deepEqual(parsed.backup.notes, []);
+
+  // 旧备份恢复不动库里已有的备忘录（合并语义：备份里没有的一律保留）
+  insertNote(db, { id: 'n-keep', title: '保留', body: '' });
+  restoreBackup(db, parsed.backup);
+  assert.deepEqual(listNotes(db).map((r) => r.id), ['n-keep']);
+});
+
+test('备份严格解析负例：notes 不是数组 → 拒绝', () => {
+  const notArray = parseBackup(notesOnlyBackupJson({}));
+  assert.ok(!notArray.ok);
+  if (!notArray.ok) assert.match(notArray.errors.join('\n'), /notes 必须是数组/);
+});
+
+test('备份严格解析负例：单项字段错误 → 报出 notes[i] 定位', () => {
+  const bad = parseBackup(
+    notesOnlyBackupJson([
+      { id: '', title: 1, body: null, createdAt: 1.5, updatedAt: 'x', isDeleted: 2 },
+    ]),
+  );
+  assert.ok(!bad.ok);
+  if (!bad.ok) {
+    const text = bad.errors.join('\n');
+    assert.match(text, /notes\[0\]：缺少 id/);
+    assert.match(text, /notes\[0\]：title 必须是字符串/);
+    assert.match(text, /notes\[0\]：body 必须是字符串/);
+    assert.match(text, /notes\[0\]：createdAt 必须是整数毫秒/);
+    assert.match(text, /notes\[0\]：updatedAt 必须是整数毫秒/);
+    assert.match(text, /notes\[0\]：isDeleted 必须是 0 或 1/);
+  }
+});
+
+test('备份严格解析正例对照：同一模板的合法 notes 必须通过（允许空 title / body）', () => {
+  const ok = parseBackup(
+    notesOnlyBackupJson([
+      { id: 'n-1', title: '', body: '只有正文', createdAt: 1, updatedAt: 2, isDeleted: 0 },
+      { id: 'n-2', title: '只有标题', body: '', createdAt: 3, updatedAt: 4, isDeleted: 1 },
+    ]),
+  );
+  assert.ok(ok.ok, ok.ok ? '' : JSON.stringify(ok.errors));
+  if (ok.ok) assert.equal(ok.backup.notes.length, 2);
+});
+
+test('备份合并：notes 按 id upsert，导入不删除备份外已有的备忘录', () => {
+  const { db } = freshAppDb();
+  insertNote(db, { id: 'n-keep', title: '本地保留', body: '' });
+  insertNote(db, { id: 'n-over', title: '旧标题', body: '旧正文' });
+
+  const parsed = parseBackup(
+    notesOnlyBackupJson([
+      { id: 'n-over', title: '新标题', body: '新正文', createdAt: 1_000, updatedAt: 2_000, isDeleted: 0 },
+      { id: 'n-new', title: '备份新增', body: '正文', createdAt: 1_000, updatedAt: 2_000, isDeleted: 0 },
+    ]),
+  );
+  assert.ok(parsed.ok);
+  if (!parsed.ok) return;
+  restoreBackup(db, parsed.backup);
+
+  const ids = listNotes(db).map((r) => r.id).sort();
+  assert.deepEqual(ids, ['n-keep', 'n-new', 'n-over']);
+  assert.equal(getNote(db, 'n-over')!.title, '新标题');
+  assert.equal(getNote(db, 'n-over')!.body, '新正文');
+});
+
+test('导出摘要：noteCount 统计含已软删行的全部备忘录', () => {
+  const { db } = freshAppDb();
+  insertNote(db, { id: 'n-1', title: 'A', body: '' });
+  insertNote(db, { id: 'n-2', title: 'B', body: '' });
+  softDeleteNote(db, 'n-2');
+  assert.equal(summarizeExport(buildBackup(db, '1.0.0-test')).noteCount, 2);
 });

@@ -54,6 +54,15 @@
 # about-privacy + about-disclaimer present, about-sources contains WHO, a
 # status-bar guard on the about page, and an about-page screenshot.
 #
+# 2026-11-24 additions: the tab bar gains a middle 备忘 tab (content-desc suffix
+# `, 备忘`; the existing `, 首页` / `, 我的` suffix anchors are unchanged), which
+# opens the memo page -> 倒数日. [11k] asserts the built-in derived item
+# 「<baby>出生第 N 天」 with N = (device local today - onboarding birthday) + 1,
+# then adds one countdown through the year/month/day wheel (target = today + 10),
+# asserts its row shows 10 天, and returns to the home tab. Status-bar guards are
+# added for the memo / countdown / countdown-edit screens. Only assertions are
+# added; none of the earlier steps are relaxed.
+#
 # Usage: scripts/smoke-android.sh [serial]   (default serial: emulator-5554)
 # Env overrides: ADB_BIN, SMOKE_NIGHT=1
 #
@@ -712,10 +721,10 @@ else
 fi
 
 # --- [7/13] DB assertions on the 我的 tab ---
-# db-user-version "schema v1" + db-activity-types "活动类型 23" are the only
-# on-device proof that the migration (v1) and the 23-row seed really ran
-# against real expo-sqlite.
-echo "[7/13] 我的 tab: db-user-version v1 + db-activity-types 23 ..."
+# db-user-version "schema v3" + db-activity-types "活动类型 23" are the only
+# on-device proof that the migrations (v1 + v2 + v3) and the 23-row seed really
+# ran against real expo-sqlite.
+echo "[7/13] 我的 tab: db-user-version v3 + db-activity-types 23 ..."
 # 底栏 tab 的 content-desc 形如 "<图标字形>, 我的" / "<图标字形>, 首页"（实测）。
 # 2026-11-23：定位从子串 `[^"]*我的` / `[^"]*首页` 收紧为 `[^"]*, 我的` /
 # `[^"]*, 首页`（后缀锚定）——「我的」页新增的「项目管理（…首页显示）」入口
@@ -745,13 +754,16 @@ if ! fresh_dump; then
 fi
 
 assert_fail=0
-assert_testid_text "$ui_xml" db-user-version v1 || assert_fail=1
+# 2026-11-24：迁移 v2 新增 countdown 表 → user_version 从 1 变成 2；
+# 2026-11-25：迁移 v3 新增 note 表 → user_version 变成 3（断言同步收紧为 v3，
+# 不是放宽：仍然要求该字段文本包含确切的 schema 版本号）
+assert_testid_text "$ui_xml" db-user-version v3 || assert_fail=1
 assert_testid_text "$ui_xml" db-activity-types 23 || assert_fail=1
 if [ "$assert_fail" -ne 0 ]; then
   dump_fail_summary "$ui_xml"
   exit 1
 fi
-echo "      db-user-version contains v1, db-activity-types contains 23: OK"
+echo "      db-user-version contains v3, db-activity-types contains 23: OK"
 
 # Independent record-count source for the M4a data-page asserts ([11e]): parse
 # 记录 N from db-record-count NOW. Exactly 3 more record ROWS are written after
@@ -3382,6 +3394,240 @@ if ! assert_testid_absent "$ui_xml" saved-bar; then
 fi
 echo "      saved-edit -> edit form, saved-bar dismissed: OK"
 
+# --- [11k/13] 备忘 tab + 倒数日（2026-11-24，只新增断言） ---
+# 覆盖：底栏新增的「备忘」tab（content-desc 后缀锚定 `, 备忘`）→ 备忘页 → 倒数日页
+# → 内置派生项「出生第 N 天」的 N 与首启时设置的生日按**设备本地日期**一致
+# → 新增一条倒数日（年 / 月 / 日滚轮选目标日期）→ 断言出现在列表且天数正确
+# → 回首页。原 `, 首页` / `, 我的` 后缀锚定不受第三个 tab 影响（本步前后都在用）。
+# 本步新增的倒数日排在 [11e]/[11e3] 的记录计数断言之后，不改变任何既有期望值。
+echo "[11k/13] 备忘 tab -> 倒数日: 派生项出生第 N 天 + 新增一条 ..."
+scroll_home_to_top || { dump_fail_summary "$ui_xml"; exit 1; }
+if ! assert_testid_exists "$ui_xml" home-hero; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+memo_tab_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 备忘"' | head -1 || true)"
+if [ -z "$memo_tab_node" ]; then
+  echo "FAIL: 备忘 tab node not found in dump" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+memo_tab_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$memo_tab_node")"
+if [ -z "$memo_tab_bounds" ]; then
+  echo "FAIL: 备忘 tab node has no parsable bounds: $memo_tab_node" >&2
+  exit 1
+fi
+read -r mtx1 mty1 mtx2 mty2 <<<"$memo_tab_bounds"
+memo_tab_x=$(( (mtx1 + mtx2) / 2 ))
+memo_tab_y=$(( (mty1 + mty2) / 2 ))
+echo "      tapping 备忘 tab at (${memo_tab_x}, ${memo_tab_y}) ..."
+"$adb_bin" -s "$serial" shell input tap "$memo_tab_x" "$memo_tab_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" memo-screen; then
+  echo "FAIL: 备忘 tab 没有打开备忘页（memo-screen 缺失）" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_text "$ui_xml" memo-title 备忘; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+assert_no_clickable_in_status_bar "memo" || { dump_fail_summary "$ui_xml"; exit 1; }
+echo "      memo page + title 备忘: OK"
+
+# 备忘页子项目摘要（在备忘页读，别等到进了倒数日页才读）
+memo_summary_text="$(text_of_testid memo-countdown-summary || true)"
+echo "      memo summary line: '${memo_summary_text:-<missing>}'"
+
+# 首启设置的生日（[6/13] 的 birthday_target）与**设备本地今天**，算派生项应有的天数
+# （出生当天算第 1 天：today - birthday + 1）。设备日期直接取自设备自身的 date，
+# 避免主机与模拟器时钟/时区不一致；日期差用纯日期算术（两端都按 UTC 读零点）。
+today_dev="$("$adb_bin" -s "$serial" shell date +%Y-%m-%d | tr -d '\r\n')"
+if ! [[ "$today_dev" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+  echo "FAIL: could not read the device local date (got '$today_dev')" >&2
+  exit 1
+fi
+bday_epoch="$(TZ=UTC date -j -f '%Y-%m-%d' "$birthday_target" '+%s' 2>/dev/null || true)"
+today_epoch="$(TZ=UTC date -j -f '%Y-%m-%d' "$today_dev" '+%s' 2>/dev/null || true)"
+if [ -z "$bday_epoch" ] || [ -z "$today_epoch" ]; then
+  echo "FAIL: cannot parse dates for the derived-day assert (birthday='$birthday_target' today='$today_dev')" >&2
+  exit 1
+fi
+expected_hero_days=$(( (today_epoch - bday_epoch) / 86400 + 1 ))
+echo "      device today=$today_dev, onboarding birthday=$birthday_target -> 出生第 $expected_hero_days 天"
+
+tap_testid_or_fail memo-countdown-link || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" countdown-screen; then
+  echo "FAIL: 备忘 → 倒数日 没有打开倒数日页（countdown-screen 缺失）" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_text "$ui_xml" countdown-title 倒数日; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+assert_no_clickable_in_status_bar "countdown" || { dump_fail_summary "$ui_xml"; exit 1; }
+
+# 派生项「<宝宝名>出生第 N 天」：标题含「出生第」，数字与上面算出的 N 一致
+if [ "$onboarding_ran" -eq 1 ]; then
+  if ! assert_testid_exists "$ui_xml" countdown-hero; then
+    echo "FAIL: 倒数日页没有置顶大卡（派生项默认置顶）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  if ! assert_testid_text "$ui_xml" countdown-hero-title 出生第; then
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  hero_days_text="$(text_of_testid countdown-hero-days)"
+  if [ "$hero_days_text" != "$expected_hero_days" ]; then
+    echo "FAIL: countdown-hero-days is '$hero_days_text', expected $expected_hero_days (device today $today_dev - birthday $birthday_target + 1)" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  echo "      derived hero: 出生第 $hero_days_text 天 (matches birthday $birthday_target): OK"
+  # 备忘页的摘要行同样应显示派生项文案（只新增断言）
+  if ! grep -qF '出生第' <<<"$memo_summary_text"; then
+    echo "FAIL: memo-countdown-summary '$memo_summary_text' 不含派生项文案「出生第」" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+else
+  # 物理设备：生日来自既有档案（不是本次首启设置的），只断言派生项存在与数字形状
+  echo "NOTE: 生日来自既有档案，跳过精确 N 断言（只断言派生项存在）"
+  assert_testid_exists "$ui_xml" countdown-hero || { dump_fail_summary "$ui_xml"; exit 1; }
+  hero_days_text="$(text_of_testid countdown-hero-days)"
+  if ! grep -qE '^[0-9]+$' <<<"$hero_days_text"; then
+    echo "FAIL: countdown-hero-days '$hero_days_text' is not a number" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+fi
+
+# 证据截图：倒数日页（浅色 / 深色由 SMOKE_NIGHT 决定，命名带标记）
+shot_countdown="$OUT_DIR/countdown-page.png"
+if [ "${SMOKE_NIGHT:-}" = "1" ]; then shot_countdown="$OUT_DIR/countdown-page-dark.png"; fi
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-countdown.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-countdown.png "$shot_countdown" >/dev/null
+echo "      countdown page evidence: $shot_countdown"
+
+# 新增一条倒数日：目标日期 = 设备今天 + 10 天（未来 → 文案「距<标题>还有 10 天」）
+countdown_target="$(TZ=UTC date -j -v+10d -f '%Y-%m-%d' "$today_dev" '+%Y-%m-%d' 2>/dev/null || true)"
+if [ -z "$countdown_target" ]; then
+  echo "FAIL: cannot compute a +10d target date from $today_dev" >&2
+  exit 1
+fi
+echo "      adding a countdown with target $countdown_target ..."
+tap_testid_or_fail countdown-add || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" countdown-edit-screen; then
+  echo "FAIL: 点「+ 新增」没有打开编辑页（countdown-edit-screen 缺失）" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+assert_no_clickable_in_status_bar "countdown-edit" || { dump_fail_summary "$ui_xml"; exit 1; }
+tap_testid_or_fail countdown-title-input || exit 1
+sleep 1
+"$adb_bin" -s "$serial" shell input text Trip
+sleep 1
+if ! hide_ime_or_fail; then
+  exit 1
+fi
+if ! fresh_dump; then
+  exit 1
+fi
+tap_testid_or_fail countdown-date-field || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" wheel-sheet; then
+  echo "FAIL: 目标日期滚轮面板没有打开（wheel-sheet 缺失）" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+# 复用生日滚轮的驱动函数：面板预览行同样是「YYYY年M月D日」，逐列拨到目标日期
+if ! wheel_set_birthday "$countdown_target"; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+tap_testid_or_fail wheel-confirm || exit 1
+sleep 1
+if ! fresh_dump; then
+  exit 1
+fi
+tap_testid_or_fail countdown-save || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" countdown-screen; then
+  echo "FAIL: 保存后没有回到倒数日列表（countdown-screen 缺失）" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+row_title_text="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'resource-id="countdown-row-title-[^"]*"' | head -1 | sed -E -n 's/.* text="([^"]*)".*/\1/p')"
+row_days_text="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'resource-id="countdown-row-days-[^"]*"' | head -1 | sed -E -n 's/.* text="([^"]*)".*/\1/p')"
+if ! grep -qF 'Trip' <<<"$row_title_text"; then
+  echo "FAIL: 新增的倒数日没有出现在列表（第一行标题 '$row_title_text' 不含 Trip）" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if [ "$row_days_text" != "10" ]; then
+  echo "FAIL: 新倒数日的天数显示 '$row_days_text'，期望 10（目标 $countdown_target - 今天 $today_dev）" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      new countdown row: '$row_title_text' / $row_days_text 天: OK (target $countdown_target)"
+shot_countdown_new="$OUT_DIR/countdown-with-row.png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-countdown2.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-countdown2.png "$shot_countdown_new" >/dev/null
+
+# 回首页：倒数日返回 → 备忘页；再点首页 tab
+tap_testid_or_fail countdown-back || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" memo-screen; then
+  echo "FAIL: 倒数日返回没有回到备忘页（memo-screen 缺失）" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+home_tab_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 首页"' | head -1 || true)"
+if [ -z "$home_tab_node" ]; then
+  echo "FAIL: 首页 tab node not found after the countdown step" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+home_tab_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$home_tab_node")"
+read -r htx1 hty1 htx2 hty2 <<<"$home_tab_bounds"
+home_tab_x=$(( (htx1 + htx2) / 2 ))
+home_tab_y=$(( (hty1 + hty2) / 2 ))
+echo "      tapping 首页 tab at (${home_tab_x}, ${home_tab_y}) ..."
+"$adb_bin" -s "$serial" shell input tap "$home_tab_x" "$home_tab_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" home-hero; then
+  echo "FAIL: 从备忘 tab 点首页没有回到首页（home-hero 缺失）" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+countdown_note="countdown: derived hero $hero_days_text (birthday $birthday_target, device today $today_dev), new row '$row_title_text'=$row_days_text 天 (target $countdown_target), memo summary '${memo_summary_text:-<skipped>}'"
+echo "      $countdown_note"
+
 # --- [12/13] crash / ANR check in logcat (snapshot before exit) ---
 # Pattern is intentionally narrower than 'FATAL|AndroidRuntime|ANR|Force finishing':
 #  - our own adb shell tools (uiautomator/am/dumpsys) emit benign D/I 'AndroidRuntime'
@@ -3408,4 +3654,4 @@ if [ -n "$fail_reason" ]; then
   exit 1
 fi
 
-echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/import/post-import-ongoing-bar-absent/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text)/search(entry->screen + initial guide + count '共 0 条' + zzzsmoke no-hit empty state + clear->guide + back)/vaccines(title+summary+disclaimer+source, $vaccine_row_count dose rows, back->home)/history-edit(card-open type-records-screen + $rec_row_count rows + long-press confirm + cancel + row->edit + timeline day-hint + growth-history-edit + saved-bar/saved-edit) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete(confirm)/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, post-import mine re-read: $mine_guard_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, search: initial '$search_count_text' + guide + ASCII 'zzzsmoke' -> no-hit empty state, vaccines page: $vaccine_row_count dose rows visible, history-edit: type-records list $rec_row_count rows (long-press confirm 删除这条记录？ + cancel unchanged), saved-bar after 30 ml, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about/search/vaccines), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / ${shot_search_init:-<none>} / ${shot_search_empty:-<none>} / $shot_vaccines / $shot_type_list / $shot_longpress / $shot_hint / $shot_growth_edit / $shot_saved / $shot"
+echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/import/post-import-ongoing-bar-absent/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text)/search(entry->screen + initial guide + count '共 0 条' + zzzsmoke no-hit empty state + clear->guide + back)/vaccines(title+summary+disclaimer+source, $vaccine_row_count dose rows, back->home)/history-edit(card-open type-records-screen + $rec_row_count rows + long-press confirm + cancel + row->edit + timeline day-hint + growth-history-edit + saved-bar/saved-edit)/memo-countdown($countdown_note) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete(confirm)/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, post-import mine re-read: $mine_guard_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, search: initial '$search_count_text' + guide + ASCII 'zzzsmoke' -> no-hit empty state, vaccines page: $vaccine_row_count dose rows visible, history-edit: type-records list $rec_row_count rows (long-press confirm 删除这条记录？ + cancel unchanged), saved-bar after 30 ml, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about/search/vaccines/memo/countdown/countdown-edit), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / ${shot_search_init:-<none>} / ${shot_search_empty:-<none>} / $shot_vaccines / $shot_type_list / $shot_longpress / $shot_hint / $shot_growth_edit / $shot_saved / $shot"

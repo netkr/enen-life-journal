@@ -19,7 +19,7 @@ import { splitByLocalDay } from '../logic/duration.ts';
 import type { OverviewRecord } from '../logic/overview.ts';
 import { buildSearchWhere, type SearchResultRow } from '../logic/search.ts';
 import type { Db } from './db.ts';
-import type { ActivityTypeRow, RecordRow } from './types.ts';
+import type { ActivityTypeRow, CountdownRow, NoteRow, RecordRow } from './types.ts';
 
 /* ---------------------------- 宝宝档案 ---------------------------- */
 
@@ -581,8 +581,182 @@ export function listVaccineRecords(db: Db): RecordRow[] {
   );
 }
 
-/* ----------------------------- 设置（M5a） ----------------------------- */
+/* --------------------- 倒数日（2026-11-24：备忘子项目） --------------------- */
 
+/** 全部未软删的倒数日，sort_order 升序（same-order 按 created_at 升序；配 logic 层再排一次） */
+export function listCountdowns(db: Db): CountdownRow[] {
+  return db.all<CountdownRow>(
+    'SELECT * FROM countdown WHERE is_deleted = 0 ORDER BY sort_order ASC, created_at ASC',
+  );
+}
+
+/** 按 id 读取单个未软删倒数日；无则返回 null（编辑预填用） */
+export function getCountdown(db: Db, id: string): CountdownRow | null {
+  return db.get<CountdownRow>('SELECT * FROM countdown WHERE id = ? AND is_deleted = 0', [id]) ?? null;
+}
+
+/** 新建倒数日；pinned=true 时同一事务内先清掉其他置顶（同一时间最多一个置顶） */
+export interface NewCountdownInput {
+  id: string;
+  title: string;
+  targetDate: string;
+  countFromOne: boolean;
+  pinned: boolean;
+  sortOrder: number;
+}
+
+export function insertCountdown(db: Db, input: NewCountdownInput): void {
+  const now = Date.now();
+  db.transaction(() => {
+    if (input.pinned) {
+      db.run('UPDATE countdown SET pinned = 0, updated_at = ? WHERE pinned = 1', [now]);
+    }
+    db.run(
+      `INSERT INTO countdown (
+        id, title, target_date, count_from_one, pinned, sort_order,
+        created_at, updated_at, is_deleted
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+      [
+        input.id,
+        input.title,
+        input.targetDate,
+        input.countFromOne ? 1 : 0,
+        input.pinned ? 1 : 0,
+        input.sortOrder,
+        now,
+        now,
+      ],
+    );
+  });
+}
+
+/** 可被 updateCountdown 修改的字段（列名白名单，值参数化） */
+export interface CountdownPatch {
+  title?: string;
+  targetDate?: string;
+  countFromOne?: boolean;
+  pinned?: boolean;
+  sortOrder?: number;
+}
+
+const COUNTDOWN_PATCH_COLUMNS: ReadonlyArray<readonly [keyof CountdownPatch, string]> = [
+  ['title', 'title'],
+  ['targetDate', 'target_date'],
+  ['countFromOne', 'count_from_one'],
+  ['pinned', 'pinned'],
+  ['sortOrder', 'sort_order'],
+];
+
+/** 按补丁更新倒数日（置顶成 true 时先清掉其他置顶；updated_at 总是刷新） */
+export function updateCountdown(db: Db, id: string, patch: CountdownPatch): void {
+  const now = Date.now();
+  db.transaction(() => {
+    if (patch.pinned === true) {
+      db.run('UPDATE countdown SET pinned = 0, updated_at = ? WHERE pinned = 1 AND id <> ?', [now, id]);
+    }
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    for (const [key, column] of COUNTDOWN_PATCH_COLUMNS) {
+      const value = patch[key];
+      if (value === undefined) continue;
+      sets.push(`${column} = ?`);
+      params.push(typeof value === 'boolean' ? (value ? 1 : 0) : value);
+    }
+    if (sets.length === 0) return;
+    sets.push('updated_at = ?');
+    params.push(now, id);
+    db.run(`UPDATE countdown SET ${sets.join(', ')} WHERE id = ?`, params);
+  });
+}
+
+/** 软删倒数日（is_deleted = 1 并清掉置顶；绝不 DELETE） */
+export function softDeleteCountdown(db: Db, id: string): void {
+  db.run('UPDATE countdown SET is_deleted = 1, pinned = 0, updated_at = ? WHERE id = ?', [
+    Date.now(),
+    id,
+  ]);
+}
+
+/** 撤销软删（is_deleted = 0；同样绝不 DELETE） */
+export function restoreCountdown(db: Db, id: string): void {
+  db.run('UPDATE countdown SET is_deleted = 0, updated_at = ? WHERE id = ?', [Date.now(), id]);
+}
+
+/** 新建倒数日的默认排序值：当前最大值 + 10（与 seed 的 sort_order 步长一致） */
+export function nextCountdownSortOrder(db: Db): number {
+  const row = db.get<{ s: number | null }>('SELECT MAX(sort_order) AS s FROM countdown');
+  return (row?.s ?? 0) + 10;
+}
+
+/* --------------------- 备忘录（2026-11-25：备忘子项目） --------------------- */
+
+/** 全部未软删的备忘录，最近更新的在前（同 updated_at 按 created_at 倒序，再按 id 升序保证确定） */
+export function listNotes(db: Db): NoteRow[] {
+  return db.all<NoteRow>(
+    'SELECT * FROM note WHERE is_deleted = 0 ORDER BY updated_at DESC, created_at DESC, id ASC',
+  );
+}
+
+/** 按 id 读取单个未软删备忘录；无则返回 null（编辑预填用） */
+export function getNote(db: Db, id: string): NoteRow | null {
+  return db.get<NoteRow>('SELECT * FROM note WHERE id = ? AND is_deleted = 0', [id]) ?? null;
+}
+
+/** 新建备忘录（title / body 由调用方先经 logic/note.ts 归一与校验） */
+export interface NewNoteInput {
+  id: string;
+  title: string;
+  body: string;
+}
+
+export function insertNote(db: Db, input: NewNoteInput): void {
+  const now = Date.now();
+  db.run(
+    `INSERT INTO note (
+      id, title, body, created_at, updated_at, is_deleted
+    ) VALUES (?, ?, ?, ?, ?, 0)`,
+    [input.id, input.title, input.body, now, now],
+  );
+}
+
+/** 可被 updateNote 修改的字段（列名白名单，值参数化） */
+export interface NotePatch {
+  title?: string;
+  body?: string;
+}
+
+const NOTE_PATCH_COLUMNS: ReadonlyArray<readonly [keyof NotePatch, string]> = [
+  ['title', 'title'],
+  ['body', 'body'],
+];
+
+/** 按补丁更新备忘录（updated_at 总是刷新；空补丁不写库） */
+export function updateNote(db: Db, id: string, patch: NotePatch): void {
+  const sets: string[] = [];
+  const params: unknown[] = [];
+  for (const [key, column] of NOTE_PATCH_COLUMNS) {
+    const value = patch[key];
+    if (value === undefined) continue;
+    sets.push(`${column} = ?`);
+    params.push(value);
+  }
+  if (sets.length === 0) return;
+  sets.push('updated_at = ?');
+  params.push(Date.now(), id);
+  db.run(`UPDATE note SET ${sets.join(', ')} WHERE id = ?`, params);
+}
+
+/** 软删备忘录（is_deleted = 1；绝不 DELETE） */
+export function softDeleteNote(db: Db, id: string): void {
+  db.run('UPDATE note SET is_deleted = 1, updated_at = ? WHERE id = ?', [Date.now(), id]);
+}
+
+/** 撤销软删（is_deleted = 0；同样绝不 DELETE） */
+export function restoreNote(db: Db, id: string): void {
+  db.run('UPDATE note SET is_deleted = 0, updated_at = ? WHERE id = ?', [Date.now(), id]);
+}
+
+/* ----------------------------- 设置（M5a） ----------------------------- */
 /** 读单个设置键；键不存在时返回 null（调用方按默认值处理） */
 export function getSetting(db: Db, key: string): string | null {
   return (

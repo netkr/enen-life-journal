@@ -35,8 +35,35 @@
         "updatedAt": "number"
       }
     },
+    "countdowns": {
+      "array": {
+        "object": {
+          "countFromOne": "number",
+          "createdAt": "number",
+          "id": "string",
+          "isDeleted": "number",
+          "pinned": "number",
+          "sortOrder": "number",
+          "targetDate": "string",
+          "title": "string",
+          "updatedAt": "number"
+        }
+      }
+    },
     "exportedAt": "string",
     "format": "string",
+    "notes": {
+      "array": {
+        "object": {
+          "body": "string",
+          "createdAt": "number",
+          "id": "string",
+          "isDeleted": "number",
+          "title": "string",
+          "updatedAt": "number"
+        }
+      }
+    },
     "records": {
       "array": {
         "object": {

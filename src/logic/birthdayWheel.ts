@@ -20,6 +20,9 @@ import { isFutureWheelPick } from './wheelPicker.ts';
 /** 年份范围：今年往前 10 年 到 今年（含两端，共 11 个年份选项） */
 export const BIRTHDAY_YEARS_BACK = 10;
 
+/** 倒数日编辑器向后可选的年数（未来日期，如结婚纪念日、预产期） */
+export const COUNTDOWN_YEARS_FORWARD = 10;
+
 export interface BirthdayYearRange {
   minYear: number;
   maxYear: number;
@@ -34,6 +37,18 @@ export function birthdayYearRange(nowMs: number, offsetMinutes: number): Birthda
 /** 年份列的全部选项（升序，最后一项是今年） */
 export function buildBirthdayYears(nowMs: number, offsetMinutes: number): number[] {
   const { minYear, maxYear } = birthdayYearRange(nowMs, offsetMinutes);
+  return buildYearsInRange(minYear, maxYear);
+}
+
+/**
+ * 任意年份区间（含两端，升序）。倒数日编辑器要允许未来日期，年份范围是
+ * 「今年往前 10 年 → 今年往后 10 年」；出生日期仍用上面的 10 年回溯窗口。
+ * 区间非法（非整数 / 起点晚于终点）直接抛错，绝不静默画出错误年份列。
+ */
+export function buildYearsInRange(minYear: number, maxYear: number): number[] {
+  if (!Number.isInteger(minYear) || !Number.isInteger(maxYear) || maxYear < minYear) {
+    throw new RangeError(`年份区间非法：${String(minYear)}–${String(maxYear)}`);
+  }
   const years: number[] = [];
   for (let year = minYear; year <= maxYear; year += 1) years.push(year);
   return years;
@@ -85,16 +100,20 @@ export interface BirthdaySelection {
  * 打开面板时的默认定位：已有生日 → 定位到生日；没有（或脏数据）→ 定位到今天。
  * 生日年份早于可选范围（宝宝超过 10 岁）时收敛到最早可选年，日按该年该月收敛，
  * 保证三列索引一定落在选项内。
+ *
+ * range 可选：不传 = 出生日期的「今年往回 10 年 → 今年」窗口；倒数日编辑器
+ * 传入含未来年份的区间（见 src/logic/countdown.ts 的编辑器）。
  */
 export function birthdaySelectionFor(
   date: string | null,
   nowMs: number,
   offsetMinutes: number,
+  range?: BirthdayYearRange,
 ): BirthdaySelection {
   const today = localParts(nowMs, offsetMinutes);
   const birthdayMs = birthdayStartMs(date, offsetMinutes);
   const parts = birthdayMs === null ? today : localParts(birthdayMs, offsetMinutes);
-  const { minYear, maxYear } = birthdayYearRange(nowMs, offsetMinutes);
+  const { minYear, maxYear } = range ?? birthdayYearRange(nowMs, offsetMinutes);
   const year = Math.min(Math.max(parts.year, minYear), maxYear);
   const month = parts.month;
   return { year, month, day: clampBirthdayDay(year, month, parts.day) };
