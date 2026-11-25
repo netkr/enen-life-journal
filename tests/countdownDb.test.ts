@@ -154,6 +154,72 @@ test('倒数日：软删后列表看不到、置顶被清掉；撤销后恢复�
   );
 });
 
+test('倒数日：对已软删的行 updateCountdown → 抛错且不写库（title / updated_at 不变）', () => {
+  const { db, raw } = freshDb();
+  insertCountdown(db, {
+    id: 'cd-1', title: 'A', targetDate: '2027-01-01', countFromOne: false, pinned: false, sortOrder: 10,
+  });
+  softDeleteCountdown(db, 'cd-1');
+  const before = raw
+    .prepare('SELECT title, updated_at FROM countdown WHERE id = ?')
+    .get('cd-1') as { title: string; updated_at: number };
+
+  assert.throws(
+    () => updateCountdown(db, 'cd-1', { title: '偷偷改名' }),
+    /已不存在/,
+    '对已软删的行必须拒绝更新',
+  );
+
+  const after = raw
+    .prepare('SELECT title, updated_at FROM countdown WHERE id = ?')
+    .get('cd-1') as { title: string; updated_at: number };
+  assert.equal(after.title, before.title, '被拒绝的更新不能改到 title');
+  assert.equal(after.updated_at, before.updated_at, '被拒绝的更新不能刷新 updated_at');
+});
+
+test('倒数日：对已软删的行 updateCountdown({ pinned: true }) → 抛错且不清理别人的置顶', () => {
+  const { db, raw } = freshDb();
+  insertCountdown(db, {
+    id: 'cd-1', title: 'A', targetDate: '2027-01-01', countFromOne: false, pinned: false, sortOrder: 10,
+  });
+  insertCountdown(db, {
+    id: 'cd-2', title: 'B', targetDate: '2027-01-02', countFromOne: false, pinned: true, sortOrder: 20,
+  });
+  softDeleteCountdown(db, 'cd-1');
+
+  assert.throws(
+    () => updateCountdown(db, 'cd-1', { pinned: true }),
+    /已不存在/,
+    '对已软删的行设置顶必须拒绝',
+  );
+
+  const cd2 = raw.prepare('SELECT pinned FROM countdown WHERE id = ?').get('cd-2') as { pinned: number };
+  assert.equal(cd2.pinned, 1, '校验必须在清理置顶之前，cd-2 的置顶不能被清掉');
+});
+
+test('倒数日：对不存在的 id updateCountdown → 抛错', () => {
+  const { db } = freshDb();
+  insertCountdown(db, {
+    id: 'cd-2', title: 'B', targetDate: '2027-01-02', countFromOne: false, pinned: true, sortOrder: 20,
+  });
+
+  assert.throws(
+    () => updateCountdown(db, 'nope', { title: 'X' }),
+    /已不存在/,
+    '不存在的 id 必须报错而不是静默无效果',
+  );
+  assert.throws(
+    () => updateCountdown(db, 'nope', { pinned: true }),
+    /已不存在/,
+    '不存在的 id 设置顶也必须报错，不能顺带清掉别人的置顶',
+  );
+  assert.throws(
+    () => updateCountdown(db, 'nope', {}),
+    /已不存在/,
+    '空补丁也要先校验 id 是否存在',
+  );
+});
+
 test('备份：countdowns 进 JSON（含已软删行），往返恢复后字段一字不差', () => {
   const src = freshDb();
   insertCountdown(src.db, {

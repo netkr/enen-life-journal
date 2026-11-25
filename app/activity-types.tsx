@@ -215,7 +215,7 @@ export default function ActivityTypesScreen() {
           <Text style={[styles.backText, { color: tokens.primaryText }]}>‹ 返回</Text>
         </Pressable>
         <Text testID="activity-types-title" style={[styles.title, { color: tokens.textPrimary }]}>
-          项目管理
+          首页显示哪些项目
         </Text>
         <View style={styles.topBarSpacer} />
       </View>

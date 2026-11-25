@@ -2,7 +2,7 @@
 
 > 本文按 `frontend-aesthetics` 技能第 4 步输出（token 提案表 + 验收清单），内容与代码一致、可复核。
 > 权威实现：`src/theme/tokens.ts`；对比度守卫：`tests/contrast.test.ts`；色彩角色守卫：`tests/themeRoles.test.ts`。
-> 最后核对：2026-11-25（第八轮：备忘 → 新增「备忘录」子项目，版式见 §6.13；第七轮为底栏「备忘」tab 与倒数日页，见 §6.12）。
+> 最后核对：2026-11-25（第九轮：面向宝妈的易用性第一批——首页备份提醒条 / 「我的」列表行 / 关于页技术信息 / 生长曲线记录按钮，见 §6.14；第八轮为备忘 → 新增「备忘录」子项目，版式见 §6.13；第七轮为底栏「备忘」tab 与倒数日页，见 §6.12）。
 
 ## 1. 风格定位
 
@@ -96,28 +96,40 @@
 自上而下（PRD §4.3 已同步）：
 
 1. **头区**：hero 渐变（`hero.*`）+ 头像圆 56dp + 昵称 + 精确年龄；整块可点击进档案页。
-2. **进行中计时条**：仅有进行中记录时出现（`OngoingBar`，每秒刷新）。
-3. **今日概览卡**（`TodayOverview`，testID `home-overview`）：三等分，每栏 = 分类色小圆图标 + 大号数字 + 小标签。
+2. **备份提醒条**（`home-backup-reminder`，2026-11-25 新增）：头区正下方、进行中计时条之前；
+   仅在「有未软删记录且（从没导出 / 导出时间脏数据 / 距上次导出 ≥7 天）」时渲染（口径见
+   `src/logic/backupReminder.ts`，见 §6.14）。surface 底 + 发丝边框 + `radius.md`，
+   左 20px `cloud-upload-outline`（primaryText）+ 文案 14px semibold primaryText（「还没备份过，
+   点这里备份 ›」/「已 N 天没备份，点这里备份 ›」），整条可点进 `/data`；不改变头区布局高度。
+3. **进行中计时条**：仅有进行中记录时出现（`OngoingBar`，每秒刷新）。
+4. **今日概览卡**（`TodayOverview`，testID `home-overview`）：三等分，每栏 = 分类色小圆图标 + 大号数字 + 小标签。
    - 奶量（`overview-milk`）= 今天 `formula` + `breastmilk_bottle` 的 ml 合计（不含 water / pump / 亲喂）；
    - 睡眠（`overview-sleep`）= 今天 `sleep` 时长合计，按本地自然日裁剪，进行中算到当前时刻，格式「X小时Y分」；
    - 换尿布（`overview-diaper`）= 今天 `diaper` 条数。
    - 计算在 `src/logic/overview.ts`（纯函数 + `tests/overview.test.ts`），数据经 store.refresh() 同一路径刷新。
-4. **活动卡片流**：按 `group_key` 分组（组顺序 = 组内最小 `sort_order`，见 `src/logic/groups.ts`），每组上方 13px textSecondary 小标题（喂养 / 睡眠 / 排便 / 补充剂 / 护理 / 健康 / 生长）。卡片 = 分组色圆底图标（44dp / 图标 24px）+ 活动名称（16px semibold）+ 上次距今 + 今天 · 最近24小时；没有记录时副行为「还没有记录，点 + 开始」（textMuted），图标圆底降透明度，**且第三行「今天 / 最近24小时」整行不渲染**（2026-11-24：那行只会是「今天 0 次 · 最近24小时 0 次」，与副行重复；判定抽成纯函数 `showStatsRow`，`tests/format.test.ts` 含负例）。
-5. **底部入口**：2 列小方块网格（搜索 / 全部活动 / 生长曲线 / 疫苗计划 / 全部记录），图标用 primaryText、文字用 textPrimary，每块 ≥56dp。
+5. **活动卡片流**：按 `group_key` 分组（组顺序 = 组内最小 `sort_order`，见 `src/logic/groups.ts`），每组上方 13px textSecondary 小标题（喂养 / 睡眠 / 排便 / 补充剂 / 护理 / 健康 / 生长）。卡片 = 分组色圆底图标（44dp / 图标 24px）+ 活动名称（16px semibold）+ 上次距今 + 今天 · 最近24小时；没有记录时副行为「还没有记录，点 + 开始」（textMuted），图标圆底降透明度，**且第三行「今天 / 最近24小时」整行不渲染**（2026-11-24：那行只会是「今天 0 次 · 最近24小时 0 次」，与副行重复；判定抽成纯函数 `showStatsRow`，`tests/format.test.ts` 含负例）。
+6. **底部入口**：2 列小方块网格（搜索 / 更多记录项目 / 生长曲线 / 疫苗计划 / 历史记录），图标用 primaryText、文字用 textPrimary，每块 ≥56dp。（2026-11-25：原「全部活动」→「更多记录项目」、「全部记录」→「历史记录」，testID 与路由不变，见 §6.14。）
 
 ## 6.2 生长曲线页结构（2026-11-22 第二轮，对应 `app/growth.tsx`）
 
 自上而下：
 
 1. **指标胶囊**（`curve-tab-weight` / `curve-tab-height` / `curve-tab-head`，不变）。
-2. **图表卡**（`GrowthChart`，`growth-chart`，不变：5 条参考线 + 测量点，冒烟按像素统计校验）。
-3. **测量点数行**（`growth-point-count`，文案格式 `^[0-9]+ 个测量点$` 不许改，冒烟正则匹配）。
-4. **最新一次测量卡**（`growth-latest`，本轮新增）：主行「9.5 kg · 约 P12」（数值 + 单位 + 约 P 几），
+2. **记录按钮**（2026-11-25 新增，`growth-add-height` / `growth-add-weight` / `growth-add-head`）：
+   图表卡上方一排三个等宽按钮「记身高 / 记体重 / 记头围」，最小高 48dp（§6.14）；点击直达
+   对应录入表单。对应项目被软删时置灰（`sunken` 底 + `textMuted` 文字）并禁用，下方一行
+   13px `textSecondary` 提示 `growth-add-deleted-hint`。
+3. **图表卡**（`GrowthChart`，`growth-chart`，不变：5 条参考线 + 测量点，冒烟按像素统计校验）。
+4. **测量点数行**（`growth-point-count`，文案格式 `^[0-9]+ 个测量点$` 不许改，冒烟正则匹配）。
+5. **最新一次测量卡**（`growth-latest`，本轮新增）：主行「9.5 kg · 约 P12」（数值 + 单位 + 约 P 几），
    副行「2026-11-20 · 18.9 月龄」，末行小字「仅供参考，不作诊断」。
    百分位为 null（WHO 月龄越界等）时不显示百分位、也不出现「约」字。
-5. **测量历史**（`growth-history`，本轮新增）：只列当前指标，日期倒序；每行 `growth-history-row-${recordId}`，
+6. **测量历史**（`growth-history`，本轮新增）：只列当前指标，日期倒序；每行 `growth-history-row-${recordId}`，
    点行与点图上测量点同效（复用同一个 `selectedId`）；超过 10 条只显示前 10 条 + 「查看全部」跳时间轴。
-6. **来源行**（`参考线数据来源：WHO Child Growth Standards (2006)`，不变）。
+7. **来源行**（`参考线数据来源：WHO Child Growth Standards (2006)`，不变）。
+
+**空态**（`growth-empty`，图表上叠加）：2026-11-25 文案改为引导点上面的按钮——
+「还没有测量记录。点上面的按钮记一次身高或体重，这里就会画出宝宝的曲线。」
 
 **百分位措辞约定（本轮新增，全局适用）**：
 
@@ -148,7 +160,7 @@
      另加一条 ≥3.0 图形门槛的专项断言）。
 4. 免责声明（`vaccines-disclaimer`）、来源行（`vaccines-source`）、文案、排序逻辑全部不变。
 
-## 6.4 全部活动页结构（2026-11-22 第二轮，对应 `app/all-activities.tsx`）
+## 6.4 更多记录项目页结构（2026-11-22 第二轮；2026-11-25 由「全部活动」改名，对应 `app/all-activities.tsx`）
 
 1. 按 `group_key` 分组（复用 `src/logic/groups.ts` 的 `groupHomeTypes`：组名映射 + 组顺序 = 组内最小 `sort_order`），
    每组上方 13px `textSecondary` 小标题。
@@ -201,9 +213,9 @@
    实现，testID（`wheel-sheet` / `wheel-overlay` / `wheel-cancel` / `wheel-title` /
    `wheel-confirm` / `wheel-preview` / `wheel-hint`）与本页行为均未变化。
 
-## 6.6 项目管理页（2026-11-23，对应 `app/activity-types.tsx`）
+## 6.6 首页显示哪些项目页（2026-11-23；2026-11-25 由「项目管理」改名，对应 `app/activity-types.tsx`）
 
-1. **顶部**：返回（`activity-types-back`，hitSlop 补偿）+ 标题「项目管理」（`activity-types-title`）。
+1. **顶部**：返回（`activity-types-back`，hitSlop 补偿）+ 标题「首页显示哪些项目」（`activity-types-title`）。
 2. **新增卡**（`activity-type-add`，surface 底 + 发丝边框 + `radius.xl`）：名称输入
    （`type-add-name`，44dp 高）、记录方式胶囊（次数 / 时长 / 数值 / 文字，`type-add-kind-*`）、
    单位输入（仅数值方式，`type-add-unit`）、分组胶囊（`type-add-group-*`，7 个内置分组，
@@ -234,7 +246,7 @@
    长按弹自绘确认弹窗（§6.8）「删除这条记录？」→ 软删 + 撤销条（`undo-bar` / `undo-button`，
    与时间轴共用 `src/components/UndoBar.tsx`，逻辑在 store）。首屏 200 条
    （`TYPE_RECORDS_PAGE_SIZE`），底部「加载更多」按 offset 追加；空状态「还没有记录」。
-2. **入口**：首页卡片主体（`card-{id}-open`）→ 列表；全部活动方块右上角 44dp
+2. **入口**：首页卡片主体（`card-{id}-open`）→ 列表；更多记录项目页（当时叫「全部活动」）方块右上角 44dp
    图标按钮（`activity-list-{id}`）→ 列表（点方块本身仍是新增记录）；生长曲线
    历史行右侧「编辑」（`growth-history-edit-{recordId}`）→ 编辑表单；时间轴日卡
    收起时一行 `textMuted` 提示（`day-hint-{date}`）「点开查看明细，可修改或删除」。
@@ -267,7 +279,7 @@
      primary 是填充 / 图形色，文字语义一律 `danger`（`tests/themeRoles.test.ts` 守卫）。
    - 两者 `minHeight: 48`（Android 推荐热区）、`radius.xl`、`fontSize.lg` semibold。
 3. **交互**：系统返回键 = 取消（`onRequestClose`）；`visible=false` 时不渲染节点、不拦截触摸。
-4. **适用范围**：记录编辑页 `record-delete`、单项目列表长按删除、项目管理页删除项目。
+4. **适用范围**：记录编辑页 `record-delete`、单项目列表长按删除、首页显示哪些项目页（原「项目管理」）删除项目。
    **非删除类** Alert（如「已有进行中记录」「确认导入备份」）不动——它们不是危险确认。
 5. **冒烟兼容**：`scripts/smoke-android.sh` 按 `text="删除这条记录？"` / `text="删除"` /
    `text="取消"` 定位，标题与按钮文案必须保持原文；按钮另有 testID
@@ -421,18 +433,84 @@ all-activities / activity-types / search / data / settings / about / mine / prof
 - 卡片只有一层（surface + 发丝边框，不套卡）；
 - 触控热区：返回键 `hitSlop` 补偿，保存 / 删除最小高 ≥48dp，FAB 56dp。
 
+## 6.14 易用性第一批（2026-11-25）
+
+**背景**：目标用户是不熟悉手机操作的年轻宝妈（PRD §2「易用性原则（2026-11-25）」）。
+本轮不改配色、不新增 token，只重排入口、改名与补直达按钮；`tests/contrast.test.ts`
+的配对集合与配对数不变。
+
+**1. 首页备份提醒条**（`home-backup-reminder`，对应 `app/(tabs)/index.tsx`）
+
+- 位置：头区正下方、进行中计时条之前；**不改头区布局高度**（`home-hero` bounds 不变）。
+- 样式：surface 底 + 发丝边框 + `radius.md`，`minHeight: 48`、横向 `marginHorizontal: lg`、
+  `marginTop: lg`、`paddingHorizontal: md`、`paddingVertical: sm`；左 20px
+  `cloud-upload-outline`（`primaryText`）+ 文案 14px semibold `primaryText`（整条可点，不拦截下层）。
+- 文案与判定：唯一权威 `src/logic/backupReminder.ts`（数据页提醒条也调它）——
+  0 条记录不显示；从没导出 / 导出时间脏数据 →「还没备份过，点这里备份 ›」；
+  距上次导出 ≥7 天 →「已 N 天没备份，点这里备份 ›」；<7 天或未来时间不显示。
+  每次页面聚焦重算。数据页（`/data`，标题「备份与恢复」，原「数据（导出 / 导入）」）顶部的
+  提醒条 `backup-reminder` 同一口径，文案是「…建议现在导出一份完整备份」。
+
+**2. 「我的」页改成列表行**（对应 `app/(tabs)/mine.tsx`）
+
+- 最上面一行「宝宝档案」（`mine-profile-link`）：48dp `BabyAvatar` + 名字（16px `textPrimary`）
+  + 副标题（`mine-profile-subtitle`，13px `textSecondary`）：实际生日（`YYYY年M月D日`）·
+  男宝/女宝，用「 · 」连接；两项都未填时显示「生日、性别」。右 `chevron-right`（22px `textMuted`），
+  进 `/profile`。生日文案走 `src/logic/birthdayWheel.ts` 的 `formatBirthdayDate`（时区口径同
+  `app/search.tsx`），冒烟 `[7]` 在模拟器路径断言副标题等于刚设置的生日。
+- 其余入口（`mine-data-link` 备份与恢复 / `mine-activity-types-link` 首页显示哪些项目 /
+  `mine-vaccines-link` 疫苗计划 / `mine-settings-link` 设置 / `mine-about-link` 关于）统一成
+  同一套列表行：左 24px `primaryText` 图标 + 标题（16px `textPrimary`）+ 可选小字
+  （13px `textSecondary`）+ 右 `chevron-right`；surface 底 + 发丝边框 + `radius.md`，
+  **最小高 56dp**、整行可点。**不再用红色居中文字当入口**（旧版的整页文字链接已删除）。
+- testID 全部保持不变（冒烟脚本按 testID 定位）。
+
+**3. 关于页技术信息**（对应 `app/about.tsx`）
+
+- 「数据库状态」卡整块从「我的」页挪到关于页**最底部**（`about-tech-info`）：
+  surface 底 + 发丝边框 + `radius.md`，标题「技术信息（排查问题用）」与各行均为
+  `textMuted` + `fontSize.xs`，视觉退到最底层。testID（`db-user-version` /
+  `db-activity-types` / `db-record-count`）与文字格式原样保留，冒烟 `[7]` / `[11e3]`
+  改为从「我的 → 关于」进入后断言同样的数字，并新增 `mine-profile-link` 与关于页
+  `db-user-version` 存在性断言。主界面不再出现 schema 版本等数字。
+
+**4. 生长曲线记录按钮**（对应 `app/growth.tsx`）
+
+- 图表卡上方一排三个等宽按钮（`growth-add-height` / `growth-add-weight` /
+  `growth-add-head`），文案「记身高 / 记体重 / 记头围」，**最小高 48dp**、`radius.lg`、
+  surface 底 + 发丝边框、文字 14px semibold `primaryText`；点击直达 `/record/<typeId>`。
+- 对应项目被软删：按钮 `sunken` 底 + `textMuted` 文字并禁用，下方一行 13px
+  `textSecondary` 提示（`growth-add-deleted-hint`）「测量项目已在『首页显示哪些项目』中删除，
+  可在那里恢复。」；恢复后按钮恢复可点。
+- 空态（`growth-empty`）文案改为引导点按钮。
+
+**5. 页面改名（只改用户可见名称，testID / 路由不变）**
+
+| 旧名 | 新名 | 位置 |
+|---|---|---|
+| 全部活动 | 更多记录项目 | 首页底部入口 / 页面标题（`app/all-activities.tsx`） |
+| 全部记录 | 历史记录 | 首页底部入口 / 页面标题（`app/timeline.tsx`） |
+| 项目管理 | 首页显示哪些项目 | 「我的」入口 / 页面标题（`app/activity-types.tsx`） |
+| 数据（导出 / 导入） | 备份与恢复 | 「我的」入口 / 页面标题（`app/data.tsx`） |
+| 首页设置 | 首页显示哪些项目 | 各处引用（原 §4.2 表格 / §4.12 页面配置行） |
+
+疫苗页恢复提示同步为「疫苗接种项目已删除，可在『我的 → 首页显示哪些项目』中恢复」。
+
+**约束**：只使用既有 token，没有新增色值；不加插画 / 阴影 / 渐变 / 动效；
+触控热区：列表行与记录按钮最小高 56 / 48dp，返回键仍用 `hitSlop` 补偿。
+
 ## 7. 本次不做
 
 - 不换品牌色（primary #C33F58 与色相不动），不加新色相（danger 是语义色，非品牌调整）。
 - 不引入 UI 组件库（RN 原生组件 + 现有 token 体系够用）。
-- 第一轮（2026-11-22）只改全站配色 + 首页结构；第二轮（2026-11-22）已补生长曲线 / 疫苗计划 / 全部活动三页结构（见 §6.2–§6.4），其余页面仍只随 token 自动换色。
+- 第一轮（2026-11-22）只改全站配色 + 首页结构；第二轮（2026-11-22）已补生长曲线 / 疫苗计划 / 更多记录项目（当时叫「全部活动」）三页结构（见 §6.2–§6.4），其余页面仍只随 token 自动换色；第九轮（2026-11-25）见 §6.14。
 - 不做动效（现状无自定义动画，维持）；不加插画 / 贴纸 / 渐变按钮 / 阴影 / 霓虹。
 
 ## 8. 验收清单（可复核）
 
 1. 正文对比度 ≥4.5:1 —— `npm test`（contrast.test.ts 118 对）。
 2. `color: tokens.primary` 在 app/ 与 src/ 为 0 命中 —— `npm test`（themeRoles.test.ts，含 >20 文件防空转与负例验证）。
-3. 触控目标 ≥44×44 —— 疫苗「记录」按钮 minHeight 48；返回键 hitSlop 有效高度 ≥47（布局高度不变）；首页卡片按钮 40 + hitSlop 4 = 48。
+3. 触控目标 ≥44×44 —— 疫苗「记录」按钮 minHeight 48；返回键 hitSlop 有效高度 ≥47（布局高度不变）；首页卡片按钮 40 + hitSlop 4 = 48；「我的」列表行最小高 56、生长曲线记录按钮最小高 48（§6.14）。
 4. 正文 16px —— 疫苗行标题 fontSize.lg=16；首页卡片活动名称 fontSize.lg=16。
 5. 浅色 / 深色双主题 —— contrast.test.ts 对两套 scheme 各 59 对全量断言。
 6. 今日概览口径 —— `npm test`（tests/overview.test.ts：正常合计 / 跨零点裁剪 / 进行中 / 排除 water·pump / 无记录为 0 / 时间倒置负例 / 睡眠不足 1 分钟显示「<1分」）。
@@ -454,3 +532,12 @@ all-activities / activity-types / search / data / settings / about / mine / prof
     今天 / 未来 / 本地自然日 / 标题校验 / 派生项，每条校验都配负例）；数据库与备份契约见
     `tests/countdownDb.test.ts`（旧备份缺 `countdowns` 仍可导入）与 `tests/migrations.test.ts`
     （v1→v2 升级不动旧数据）；模拟器冒烟新增备忘 tab → 倒数日 → 新增一条。
+15. 备份提醒口径（0 条不显示 / 从没导出 / 脏数据 / ≥7 天 / <7 天 / 时钟回拨）——
+    `npm test`（`tests/backupReminder.test.ts`，每条规则都配负例）；首页与数据页共用同一份
+    `src/logic/backupReminder.ts`，不各写一套判断。
+16. 易用性第一批（§6.14）版式 —— 「我的」列表行最小高 56dp、图标 + 文字 + `chevron-right`，
+    不再用红色居中文字当入口；生长曲线记录按钮最小高 48dp、项目被删时置灰并提示；
+    技术信息只在关于页最底部；首页底部入口名为「更多记录项目 / 历史记录」。
+    机器守卫：`scripts/smoke-android.sh` 的 `[7]` / `[11e3]` 改为经「我的 → 关于」读取
+    `db-user-version` / `db-record-count`（断言数值不变），并新增 `mine-profile-link` 与
+    关于页 `db-user-version` 的存在性断言。

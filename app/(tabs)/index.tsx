@@ -5,17 +5,19 @@
  * 1. 头区：hero 渐变（expo-linear-gradient）+ 宝宝头像（BabyAvatar，56dp 不变：
  *    男宝 / 女宝 / 未设置三种形象，按档案里的性别切换）+ 昵称 + 精确年龄
  *    （ageTextFor，比较日=今天）。未填档案时显示「点击设置宝宝档案」，点击跳档案页。
- * 2. 进行中计时条：仅有进行中记录时出现（OngoingBar，时长每秒实时刷新）。
- * 3. 今日概览卡（TodayOverview）：奶量 / 睡眠 / 换尿布，口径见 src/logic/overview.ts。
- * 4. 活动卡片流：按 group_key 分组（组顺序 = 组内最小 sort_order），每组上方一个
+ * 2. 备份提醒条：有记录且距上次导出 ≥ 7 天（或从没导出过）时出现，整条可点进
+ *    数据页；口径见 src/logic/backupReminder.ts，每次聚焦重算。
+ * 3. 进行中计时条：仅有进行中记录时出现（OngoingBar，时长每秒实时刷新）。
+ * 4. 今日概览卡（TodayOverview）：奶量 / 睡眠 / 换尿布，口径见 src/logic/overview.ts。
+ * 5. 活动卡片流：按 group_key 分组（组顺序 = 组内最小 sort_order），每组上方一个
  *    13px 小标题；组内每个类型一张 ActivityCard（名称 + 上次 + 今天/近24小时 +
  *    快捷录入 + 一键计时）。12 张卡的 testID 全部保持不变。
- * 5. 底部入口：2 列小方块网格（搜索 / 全部活动 / 生长曲线 / 疫苗计划 / 全部记录）。
+ * 6. 底部入口：2 列小方块网格（搜索 / 更多记录项目 / 生长曲线 / 疫苗计划 / 历史记录）。
  */
 
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { router } from 'expo-router';
-import { useMemo, useRef, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
   ScrollView,
@@ -33,7 +35,15 @@ import { BabyAvatar } from '../../src/components/BabyAvatar.tsx';
 import { OngoingBar } from '../../src/components/OngoingBar.tsx';
 import { SavedBar } from '../../src/components/SavedBar.tsx';
 import { TodayOverview } from '../../src/components/TodayOverview.tsx';
+import { getDb } from '../../src/db/expoAdapter.ts';
+import { countLiveRecords, getSetting } from '../../src/db/queries.ts';
 import { ageTextFor } from '../../src/logic/age.ts';
+import {
+  LAST_EXPORT_KEY,
+  backupReminderState,
+  backupReminderText,
+  type BackupReminderState,
+} from '../../src/logic/backupReminder.ts';
 import { groupHomeTypes } from '../../src/logic/groups.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { fontSize, fontWeight, radius, spacing } from '../../src/theme/tokens.ts';
@@ -47,10 +57,10 @@ const ENTRIES: ReadonlyArray<{
   route: string;
 }> = [
   { testID: 'search-entry', label: '搜索', icon: 'magnify', route: '/search' },
-  { testID: 'home-all-activities-link', label: '全部活动', icon: 'view-grid-outline', route: '/all-activities' },
+  { testID: 'home-all-activities-link', label: '更多记录项目', icon: 'view-grid-outline', route: '/all-activities' },
   { testID: 'home-growth-link', label: '生长曲线', icon: 'chart-line', route: '/growth' },
   { testID: 'home-vaccines-link', label: '疫苗计划', icon: 'needle', route: '/vaccines' },
-  { testID: 'home-timeline-link', label: '全部记录', icon: 'timeline-text-outline', route: '/timeline' },
+  { testID: 'home-timeline-link', label: '历史记录', icon: 'timeline-text-outline', route: '/timeline' },
 ];
 
 /** 本地时区的今天，格式 YYYY-MM-DD（ageTextFor 的比较日） */
@@ -82,6 +92,33 @@ export default function HomeScreen() {
   const summaryById = useMemo(() => new Map(summaries.map((s) => [s.typeId, s])), [summaries]);
   // 按分组呈现：组顺序 = 组内最小 sort_order（纯逻辑 + 单测 tests/groups.test.ts）
   const groups = useMemo(() => groupHomeTypes(homeTypes), [homeTypes]);
+
+  // 「该备份了」提醒：每次聚焦重算（从数据页导出完返回后立刻消失）。
+  // 读库失败时不显示提醒，但错误如实呈现（与 store 错误同一行位置）。
+  const [backupReminder, setBackupReminder] = useState<BackupReminderState>({
+    show: false,
+    daysSince: null,
+  });
+  const [backupError, setBackupError] = useState<string | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      try {
+        const db = getDb();
+        setBackupReminder(
+          backupReminderState({
+            recordCount: countLiveRecords(db),
+            lastExportIso: getSetting(db, LAST_EXPORT_KEY),
+            nowMs: Date.now(),
+          }),
+        );
+        setBackupError(null);
+      } catch (e) {
+        setBackupReminder({ show: false, daysSince: null });
+        setBackupError(e instanceof Error ? e.message : String(e));
+      }
+    }, []),
+  );
+  const loadError = storeError ?? backupError;
 
   // 生日在保存时已校验过；防御性捕获避免脏数据导致白屏（显示为无年龄行）
   let ageText: string | null = null;
@@ -139,8 +176,22 @@ export default function HomeScreen() {
         </LinearGradient>
       </Pressable>
 
-      {storeError !== null && (
-        <Text style={[styles.error, { color: tokens.danger }]}>数据加载失败：{storeError}</Text>
+      {loadError !== null && (
+        <Text style={[styles.error, { color: tokens.danger }]}>数据加载失败：{loadError}</Text>
+      )}
+
+      {/* 「该备份了」提醒条：头区之外（不改变 hero 布局高度），整条可点进数据页 */}
+      {backupReminder.show && (
+        <Pressable
+          testID="home-backup-reminder"
+          accessibilityRole="button"
+          onPress={() => router.push('/data')}
+          style={[styles.reminder, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+          <MaterialCommunityIcons name="cloud-upload-outline" size={20} color={tokens.primaryText} />
+          <Text style={[styles.reminderText, { color: tokens.primaryText }]}>
+            {backupReminderText(backupReminder)}
+          </Text>
+        </Pressable>
       )}
 
       {/* 进行中计时条：仅有进行中记录时渲染，位置在头区下方、概览卡上方 */}
@@ -233,6 +284,24 @@ const styles = StyleSheet.create({
   error: {
     fontSize: fontSize.md,
     padding: spacing.lg,
+  },
+  /** 「该备份了」提醒条：surface 底 + 发丝边 + primaryText 字（与数据页提醒同款） */
+  reminder: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: 48,
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.lg,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  reminderText: {
+    flex: 1,
+    fontSize: fontSize.md,
+    fontWeight: fontWeight.semibold,
   },
   group: {
     marginTop: spacing.lg,

@@ -5,7 +5,9 @@
  *   cache 目录后交给系统分享（用户可存到任何地方）；结果行展示**可核对的数字**
  *   （记录条数 / 文件数 / KB，与库中实况一致）；JSON 导出成功后把导出时间写入
  *   settings.lastExportAt；
- * - 备份提醒：lastExportAt 缺失或距今超过 7 天时，页面顶部显示非打扰提示条；
+ * - 备份提醒：口径与首页提醒条共用 src/logic/backupReminder.ts——有记录且
+ *   lastExportAt 缺失 / 脏数据 / 距今超过 7 天时，页面顶部显示非打扰提示条
+ *   （0 条记录时不显示）；
  * - 导入：DocumentPicker 选文件 → parseBackup 严格校验（失败逐条列出，超限
  *   截断并注明总数）→ 二次确认对话框（如实写明「按 id 合并、绝不删除」与
  *   两侧记录数）→ 确认后 restoreBackup（永不删除现有数据），完成后立即
@@ -23,6 +25,7 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 
 import type { Db } from '../src/db/db.ts';
 import { getDb, getDbFileSizeBytes, writeSandboxFile } from '../src/db/expoAdapter.ts';
+import { countLiveRecords } from '../src/db/queries.ts';
 import {
   buildBackup,
   parseBackup,
@@ -31,17 +34,16 @@ import {
   summarizeExport,
   type BackupFile,
 } from '../src/logic/backup.ts';
+import {
+  LAST_EXPORT_KEY,
+  backupReminderState,
+  type BackupReminderState,
+} from '../src/logic/backupReminder.ts';
 import { buildAllCsvFiles } from '../src/logic/csv.ts';
 import { zipFiles } from '../src/logic/zip.ts';
 import { useAppStore } from '../src/store/useAppStore.ts';
 import { fontSize, fontWeight, radius, spacing } from '../src/theme/tokens.ts';
 import { useTokens } from '../src/theme/useTokens.ts';
-
-/** settings 里记录最近一次导出时间的键 */
-const LAST_EXPORT_KEY = 'lastExportAt';
-
-/** 超过 7 天未备份 → 顶部提示条（PRD §4.10 通用要求） */
-const BACKUP_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** 导入校验错误最多逐条列出的条数，其余汇总（避免长错误列表刷屏） */
 const MAX_SHOWN_IMPORT_ERRORS = 5;
@@ -78,7 +80,7 @@ function errorMessage(e: unknown): string {
 export default function DataScreen() {
   const { tokens } = useTokens();
   const [dbSize, setDbSize] = useState<string | null>(null);
-  const [needReminder, setNeedReminder] = useState(false);
+  const [reminder, setReminder] = useState<BackupReminderState>({ show: false, daysSince: null });
   const [busy, setBusy] = useState<'json' | 'csv' | 'import' | null>(null);
   const [jsonResult, setJsonResult] = useState<string | null>(null);
   const [csvResult, setCsvResult] = useState<string | null>(null);
@@ -90,16 +92,18 @@ export default function DataScreen() {
   useFocusEffect(
     useCallback(() => {
       try {
-        const raw = getSetting(getDb(), LAST_EXPORT_KEY);
-        let stale = true;
-        if (raw !== null) {
-          const exportedMs = Date.parse(raw);
-          if (Number.isFinite(exportedMs) && Date.now() - exportedMs < BACKUP_STALE_MS) stale = false;
-        }
-        setNeedReminder(stale);
+        const db = getDb();
+        setReminder(
+          backupReminderState({
+            recordCount: countLiveRecords(db),
+            lastExportIso: getSetting(db, LAST_EXPORT_KEY),
+            nowMs: Date.now(),
+          }),
+        );
       } catch {
         // 读不到设置时按「未备份」处理：宁可多提醒，不静默漏提醒
-        setNeedReminder(true);
+        // （记录数也读不到，无从判断「0 条不打扰」，同样按提醒处理）
+        setReminder({ show: true, daysSince: null });
       }
       getDbFileSizeBytes()
         .then((bytes) => setDbSize(kbText(bytes)))
@@ -132,7 +136,7 @@ export default function DataScreen() {
           + (summary.noteCount > 0 ? ` · 备忘录 ${summary.noteCount} 条` : ''),
       );
       setSetting(db, LAST_EXPORT_KEY, new Date().toISOString());
-      setNeedReminder(false);
+      setReminder({ show: false, daysSince: null });
       Sharing.shareAsync(file.uri, { mimeType: 'application/json', dialogTitle: '分享完整备份' }).catch(() => {
         // 分享被取消 / 无可处理的应用：文件已生成且结果已展示，不算失败
       });
@@ -220,18 +224,20 @@ export default function DataScreen() {
         <Pressable testID="data-back" onPress={goBack} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}>
           <Text style={[styles.backText, { color: tokens.primaryText }]}>‹ 返回</Text>
         </Pressable>
-        <Text style={[styles.title, { color: tokens.textPrimary }]}>数据</Text>
+        <Text style={[styles.title, { color: tokens.textPrimary }]}>备份与恢复</Text>
         {/* 与返回按钮等宽的占位，让标题居中 */}
         <View style={styles.topBarSpacer} />
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
-        {needReminder && (
+        {reminder.show && (
           <View
             testID="backup-reminder"
             style={[styles.reminder, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
             <Text style={[styles.reminderText, { color: tokens.primaryText }]}>
-              已超过 7 天未备份，建议先导出一份完整备份
+              {reminder.daysSince === null
+                ? '还没备份过，建议现在导出一份完整备份'
+                : `已 ${reminder.daysSince} 天没备份，建议现在导出一份完整备份`}
             </Text>
           </View>
         )}

@@ -1,16 +1,25 @@
 /**
- * 「我的」页：M2a 的数据库验证载体。
- * 把迁移结果（user_version）与种子结果（活动类型数）等真实数据渲染出来，
- * 由 smoke-android.sh 通过 uiautomator 读取 testID 断言。
+ * 「我的」页（2026-11-25 重排）：给宝妈用的功能入口列表。
+ *
+ * - 最上面一行「宝宝档案」（testID mine-profile-link）：头像 + 名字 + 副标题（实际生日
+ *   「2025年4月25日」· 男宝/女宝；都未填时回退固定文案「生日、性别」），
+ *   点击进入档案页；头像与首页同一组件（BabyAvatar，按档案性别显示形象）。
+ * - 其余入口统一成列表行：左图标 + 文字（+ 可选小字）+ 右 chevron-right，
+ *   每行最小高 56dp、整行可点。testID 全部保持不变（冒烟脚本按 testID 定位）。
+ * - 「数据库状态」卡（schema 版本 / 活动类型数 / 记录数 / 档案数）已挪到「关于」页
+ *   最底部（技术信息，排查问题用）——宝妈看不懂，不该出现在「我的」首页。
  */
 
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { router } from 'expo-router';
+import type { ComponentProps } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { getDbStatus, type DbStatus } from '../../src/db/expoAdapter.ts';
-import { fontSize, fontWeight, spacing } from '../../src/theme/tokens.ts';
+import { BabyAvatar } from '../../src/components/BabyAvatar.tsx';
+import { formatBirthdayDate } from '../../src/logic/birthdayWheel.ts';
+import { useAppStore } from '../../src/store/useAppStore.ts';
+import { fontSize, fontWeight, radius, spacing } from '../../src/theme/tokens.ts';
 import { useTokens } from '../../src/theme/useTokens.ts';
 
 export default function MineScreen() {
@@ -18,22 +27,48 @@ export default function MineScreen() {
   // 顶部安全区：标题原先是固定 marginTop: spacing.xl，实测 top=94px 落进
   // 136px 的状态栏条内（被状态栏图标压住）→ 叠加 insets.top
   const insets = useSafeAreaInsets();
-  // getDbStatus 是同步读；初始化已由根布局保证。异常时显示错误而不是白屏。
-  // 每次聚焦都重读：useMemo([]) 是挂载期快照，数据页导入若干条后回到本页
-  // 仍显示旧数字（实测导入历史数据后仍显示「记录 0」，须重启才更新）——
-  // 改为 useFocusEffect 在页面获得焦点时重新读取。
-  const [status, setStatus] = useState<{ status: DbStatus | null; error: string | null }>({
-    status: null,
-    error: null,
-  });
-  useFocusEffect(
-    useCallback(() => {
-      try {
-        setStatus({ status: getDbStatus(), error: null });
-      } catch (e) {
-        setStatus({ status: null, error: e instanceof Error ? e.message : String(e) });
-      }
-    }, []),
+  // 档案与首页同源（store.baby）：在档案页保存后 saveBaby 会 refresh，返回本页即最新
+  const baby = useAppStore((s) => s.baby);
+  // 头像形象：只认 boy / girl，其余按未设置（与首页同一口径）
+  const avatarGender = baby?.gender === 'boy' || baby?.gender === 'girl' ? baby.gender : null;
+
+  // 副标题（2026-11-25）：显示实际生日 / 性别，替代固定文案「生日、性别」。
+  // 时区口径同 app/search.tsx / app/profile.tsx：+08:00 → 480
+  const offsetMinutes = -new Date().getTimezoneOffset();
+  const birthdayText = baby?.birthdayDate
+    ? formatBirthdayDate(baby.birthdayDate, offsetMinutes)
+    : null;
+  const genderText = baby?.gender === 'boy' ? '男宝' : baby?.gender === 'girl' ? '女宝' : null;
+  // 非空部分用 ' · ' 连接；两部分都没有时回退固定文案（未填档案的引导）
+  const profileSubtitle =
+    [birthdayText, genderText].filter((part): part is string => part !== null).join(' · ') ||
+    '生日、性别';
+
+  /** 统一列表行：左图标 + 文字（+ 小字）+ 右 chevron；整行可点、最小高 56dp */
+  const linkRow = (opts: {
+    testID: string;
+    icon: ComponentProps<typeof MaterialCommunityIcons>['name'];
+    title: string;
+    subtitle?: string;
+    route: string;
+    accessibilityLabel: string;
+  }) => (
+    <Pressable
+      key={opts.testID}
+      testID={opts.testID}
+      accessibilityRole="button"
+      accessibilityLabel={opts.accessibilityLabel}
+      onPress={() => router.push(opts.route)}
+      style={[styles.linkRow, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+      <MaterialCommunityIcons name={opts.icon} size={24} color={tokens.primaryText} />
+      <View style={styles.linkTexts}>
+        <Text style={[styles.linkTitle, { color: tokens.textPrimary }]}>{opts.title}</Text>
+        {opts.subtitle !== undefined && (
+          <Text style={[styles.linkSubtitle, { color: tokens.textSecondary }]}>{opts.subtitle}</Text>
+        )}
+      </View>
+      <MaterialCommunityIcons name="chevron-right" size={22} color={tokens.textMuted} />
+    </Pressable>
   );
 
   return (
@@ -44,69 +79,75 @@ export default function MineScreen() {
         我的
       </Text>
 
-      <View style={[styles.card, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-        <Text style={[styles.sectionTitle, { color: tokens.textSecondary }]}>数据库状态</Text>
-        {status.status ? (
-          <>
-            <Text testID="db-user-version" style={[styles.row, { color: tokens.textPrimary }]}>
-              {`schema v${status.status.userVersion}`}
+      <ScrollView contentContainerStyle={styles.content}>
+        {/* 宝宝档案（最上面一行）：头像 + 名字 + 生日 / 性别 */}
+        <Pressable
+          testID="mine-profile-link"
+          accessibilityRole="button"
+          accessibilityLabel={`宝宝档案，${baby?.name || '未设置'}`}
+          onPress={() => router.push('/profile')}
+          style={[styles.linkRow, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+          <BabyAvatar gender={avatarGender} size={48} />
+          <View style={styles.linkTexts}>
+            <Text style={[styles.linkTitle, { color: tokens.textPrimary }]}>
+              {baby?.name || '宝宝档案'}
             </Text>
             <Text
-              testID="db-activity-types"
-              style={[styles.row, { color: tokens.textPrimary }]}>
-              {`活动类型 ${status.status.activityTypeCount}`}
+              testID="mine-profile-subtitle"
+              style={[styles.linkSubtitle, { color: tokens.textSecondary }]}>
+              {profileSubtitle}
             </Text>
-            <Text testID="db-record-count" style={[styles.row, { color: tokens.textPrimary }]}>
-              {`记录 ${status.status.recordCount}`}
-            </Text>
-            <Text style={[styles.row, { color: tokens.textPrimary }]}>
-              {`宝宝档案 ${status.status.babyProfileCount}`}
-            </Text>
-          </>
-        ) : (
-          <Text style={[styles.row, { color: tokens.danger }]}>{status.error}</Text>
-        )}
-      </View>
+          </View>
+          <MaterialCommunityIcons name="chevron-right" size={22} color={tokens.textMuted} />
+        </Pressable>
 
-      {/* 数据管理入口（M4a）：导出 JSON / CSV zip、导入 JSON */}
-      <Pressable
-        testID="mine-data-link"
-        style={[styles.linkRow, { backgroundColor: tokens.surface, borderColor: tokens.border }]}
-        onPress={() => router.push('/data')}>
-        <Text style={[styles.linkText, { color: tokens.primaryText }]}>数据（导出 / 导入）</Text>
-      </Pressable>
+        {/* 数据管理入口（M4a）：导出 JSON / CSV zip、导入 JSON */}
+        {linkRow({
+          testID: 'mine-data-link',
+          icon: 'cloud-upload-outline',
+          title: '备份与恢复',
+          route: '/data',
+          accessibilityLabel: '备份与恢复',
+        })}
 
-      {/* 设置入口（M5a）：深色模式 / 时间格式 */}
-      <Pressable
-        testID="mine-settings-link"
-        style={[styles.linkRow, { backgroundColor: tokens.surface, borderColor: tokens.border }]}
-        onPress={() => router.push('/settings')}>
-        <Text style={[styles.linkText, { color: tokens.primaryText }]}>设置（外观 / 时间格式）</Text>
-      </Pressable>
+        {/* 项目管理入口（2026-11-23）：新增 / 删除 / 恢复 / 首页显示 */}
+        {linkRow({
+          testID: 'mine-activity-types-link',
+          icon: 'view-grid-plus-outline',
+          title: '首页显示哪些项目',
+          route: '/activity-types',
+          accessibilityLabel: '首页显示哪些项目',
+        })}
 
-      {/* 关于入口（M5b）：版本 / 隐私 / 免责声明 / 数据来源 / 开源许可 */}
-      <Pressable
-        testID="mine-about-link"
-        style={[styles.linkRow, { backgroundColor: tokens.surface, borderColor: tokens.border }]}
-        onPress={() => router.push('/about')}>
-        <Text style={[styles.linkText, { color: tokens.primaryText }]}>关于（版本 / 隐私 / 免责声明）</Text>
-      </Pressable>
+        {/* 疫苗计划入口（PRD §4.6 / D5）：2026 年版国家免疫规划程序表 */}
+        {linkRow({
+          testID: 'mine-vaccines-link',
+          icon: 'needle',
+          title: '疫苗计划',
+          route: '/vaccines',
+          accessibilityLabel: '疫苗计划',
+        })}
 
-      {/* 项目管理入口（2026-11-23）：新增 / 删除 / 恢复 / 首页显示 */}
-      <Pressable
-        testID="mine-activity-types-link"
-        style={[styles.linkRow, { backgroundColor: tokens.surface, borderColor: tokens.border }]}
-        onPress={() => router.push('/activity-types')}>
-        <Text style={[styles.linkText, { color: tokens.primaryText }]}>项目管理（新增 / 删除 / 首页显示）</Text>
-      </Pressable>
+        {/* 设置入口（M5a）：深色模式 / 时间格式 */}
+        {linkRow({
+          testID: 'mine-settings-link',
+          icon: 'cog-outline',
+          title: '设置',
+          subtitle: '外观、时间格式',
+          route: '/settings',
+          accessibilityLabel: '设置，外观、时间格式',
+        })}
 
-      {/* 疫苗计划入口（PRD §4.6 / D5）：2026 年版国家免疫规划程序表 */}
-      <Pressable
-        testID="mine-vaccines-link"
-        style={[styles.linkRow, { backgroundColor: tokens.surface, borderColor: tokens.border }]}
-        onPress={() => router.push('/vaccines')}>
-        <Text style={[styles.linkText, { color: tokens.primaryText }]}>疫苗计划（2026 版）</Text>
-      </Pressable>
+        {/* 关于入口（M5b）：版本 / 隐私 / 免责声明 / 数据来源 / 开源许可 / 技术信息 */}
+        {linkRow({
+          testID: 'mine-about-link',
+          icon: 'information-outline',
+          title: '关于',
+          subtitle: '版本、隐私、免责声明',
+          route: '/about',
+          accessibilityLabel: '关于，版本、隐私、免责声明',
+        })}
+      </ScrollView>
     </View>
   );
 }
@@ -114,33 +155,35 @@ export default function MineScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    padding: spacing.lg,
-    gap: spacing.lg,
   },
   title: {
     fontSize: fontSize.xxl,
     fontWeight: fontWeight.bold,
     // marginTop 的 insets.top 部分由组件内联叠加（顶部安全区）
+    paddingHorizontal: spacing.lg,
   },
-  card: {
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
+  content: {
     padding: spacing.lg,
     gap: spacing.sm,
   },
-  sectionTitle: {
-    fontSize: fontSize.sm,
-  },
-  row: {
-    fontSize: fontSize.lg,
-  },
   linkRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 12,
+    gap: spacing.md,
+    minHeight: 56,
+    borderRadius: radius.md,
     borderWidth: StyleSheet.hairlineWidth,
-    padding: spacing.lg,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
   },
-  linkText: {
+  linkTexts: {
+    flex: 1,
+    gap: 2,
+  },
+  linkTitle: {
     fontSize: fontSize.lg,
+  },
+  linkSubtitle: {
+    fontSize: fontSize.sm,
   },
 });

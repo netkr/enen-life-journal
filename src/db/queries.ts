@@ -324,6 +324,12 @@ export function countRecordsByType(db: Db, typeId: string): number {
   return row?.n ?? 0;
 }
 
+/** 全部未软删记录的总条数（首页「该备份了」提醒的门槛：0 条记录不打扰） */
+export function countLiveRecords(db: Db): number {
+  const row = db.get<{ n: number }>('SELECT COUNT(*) AS n FROM record WHERE is_deleted = 0');
+  return row?.n ?? 0;
+}
+
 /* ----------------------------- 搜索（PRD §4.8） ----------------------------- */
 
 /** 搜索条件（页面输入框的原样文本；归一化与转义由 logic/search.ts 负责） */
@@ -647,10 +653,20 @@ const COUNTDOWN_PATCH_COLUMNS: ReadonlyArray<readonly [keyof CountdownPatch, str
   ['sortOrder', 'sort_order'],
 ];
 
-/** 按补丁更新倒数日（置顶成 true 时先清掉其他置顶；updated_at 总是刷新） */
+/**
+ * 按补丁更新倒数日（置顶成 true 时先清掉其他置顶；updated_at 总是刷新）。
+ *
+ * 先校验目标行存在且未软删，再动任何数据：对已删除 / 不存在的 id 一律抛错，
+ * 且必须在清理其他置顶之前抛——否则会白清掉别人的置顶。UPDATE 语句也带上
+ * `AND is_deleted = 0` 作为双保险（本层没有影响行数可用，只能先查再改）。
+ */
 export function updateCountdown(db: Db, id: string, patch: CountdownPatch): void {
   const now = Date.now();
   db.transaction(() => {
+    const row = db.get<{ is_deleted: number }>('SELECT is_deleted FROM countdown WHERE id = ?', [id]);
+    if (!row || row.is_deleted === 1) {
+      throw new Error('这个倒数日已不存在，可能已被删除。');
+    }
     if (patch.pinned === true) {
       db.run('UPDATE countdown SET pinned = 0, updated_at = ? WHERE pinned = 1 AND id <> ?', [now, id]);
     }
@@ -665,7 +681,7 @@ export function updateCountdown(db: Db, id: string, patch: CountdownPatch): void
     if (sets.length === 0) return;
     sets.push('updated_at = ?');
     params.push(now, id);
-    db.run(`UPDATE countdown SET ${sets.join(', ')} WHERE id = ?`, params);
+    db.run(`UPDATE countdown SET ${sets.join(', ')} WHERE id = ? AND is_deleted = 0`, params);
   });
 }
 

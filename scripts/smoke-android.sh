@@ -17,9 +17,9 @@
 # asserted (three curve tabs + point count); because SVG curves never enter the
 # a11y tree, the five WHO reference lines + the data point are proven by PIXEL
 # statistics over a raw screencap bounded to the growth-chart view.
-# M4a additions: the mine page gains a 数据（导出 / 导入）entry; the data page
-# exports a full JSON backup whose record count is asserted AGAINST the mine
-# page's 记录 N text parsed in [7] plus the exactly-3 records this script writes
+# M4a additions: the mine page gains a 备份与恢复（导出 / 导入）entry; the data page
+# exports a full JSON backup whose record count is asserted AGAINST the
+# about-page 记录 N text parsed in [7] plus the exactly-3 records this script writes
 # after that point ([9] formula, [10] sleep timer, [11c] weight — never merely
 # non-zero), exports all-type CSVs as a zip (>= 23 files asserted, the fixed
 # all-types output), and imports a SYNTHETIC 2-record backup pushed to
@@ -30,10 +30,10 @@
 # is revisited to assert ongoing-bar is ABSENT ([11e2]): an imported record
 # with endedAt:null would pin a forever-ticking ghost timer there (the app
 # treats ended_at IS NULL as ongoing; PRD §5 实现约定). The script then returns
-# to the mine tab WITHOUT restarting the app and RE-PARSES db-record-count
+# to the about page WITHOUT restarting the app and RE-PARSES db-record-count
 # ([11e3]: base+3+2 on the automated import path; the no-restart focus re-read
 # regression guard for the 1986421 fix) and db-activity-types (still 23).
-# M5a additions: the mine page gains a 设置（外观 / 时间格式）entry -> the
+# M5a additions: the mine page gains a 设置（外观、时间格式）entry -> the
 # settings screen switches themeMode (theme-system/light/dark pills) and
 # timeFormat (timeformat-system/12/24). The theme switch is verified with
 # PIXEL evidence (mean background luminance of the settings screen must drop
@@ -62,6 +62,31 @@
 # asserts its row shows 10 天, and returns to the home tab. Status-bar guards are
 # added for the memo / countdown / countdown-edit screens. Only assertions are
 # added; none of the earlier steps are relaxed.
+#
+# 2026-11-25 additions: the memo page gains a second sub-project 备忘录
+# (memo-notes-link -> /notes). [11l] is EMULATOR-ONLY (it creates two notes and
+# soft-deletes / undoes one; the "共 2 条" summary assumes the pm-clear empty
+# start, and a physical device holds real user notes): empty summary + empty
+# list, the "不能都为空" save error, the IME regression guard (while the soft
+# keyboard is up, note-save's bottom edge must stay above the measured
+# `type=ime frame` top, and the save is tapped with the IME STILL OPEN),
+# body-first-line-as-title, newest-first ordering, long-press delete -> undo
+# window, and the final memo summary. Only assertions are added; nothing
+# earlier is relaxed.
+#
+# 2026-11-25 (我的 page rework): the mine page becomes a plain list of entries
+# (new top row mine-profile-link -> /profile, plus the renamed 备份与恢复 /
+# 首页显示哪些项目 / 疫苗计划 / 设置 / 关于 rows); the database-status card
+# (db-user-version / db-activity-types / db-record-count / 宝宝档案) moved
+# VERBATIM to the BOTTOM of the about page as 「技术信息（排查问题用）」. [7] and
+# [11e3] therefore go 我的 -> mine-about-link -> about -> scroll_until_visible
+# db-user-version / db-record-count -> the SAME asserts and 记录 N parsing ->
+# about-back. New assertions: mine-profile-link exists in [7] and
+# db-user-version exists on the about page in [11g]. No assert is removed or
+# relaxed. [7] also asserts the profile-row subtitle (mine-profile-subtitle):
+# on the emulator path the birthday was just set to $birthday_label and no
+# gender was picked, so the text must equal that birthday; on a physical
+# device the real birthday is unknown, so presence only.
 #
 # Usage: scripts/smoke-android.sh [serial]   (default serial: emulator-5554)
 # Env overrides: ADB_BIN, SMOKE_NIGHT=1
@@ -314,6 +339,28 @@ visible_center_match() {
   echo "$(( (vx1 + vx2) / 2 )) $(( (vy1 + vy2) / 2 ))"
 }
 
+# center "x y" of the first node whose resource-id matches regex $1 in the
+# CURRENT $ui_xml, but ONLY when the node is FULLY inside the measured screen
+# (not cut by any window edge). Prints nothing when missing/cut/off-screen.
+# 2026-11-25 实测：[7/13] 在关于页误判「已可见」——about-tech-info 的
+# bounds="[42,2283][1038,2400]"、db-user-version 的 bounds="[74,2374][1005,2400]"
+# 都贴着 screen_h=2400 被截断（uiautomator 把越界节点的 bounds 钳到屏幕边缘），
+# visible_center_match 只要求 bounds 在屏幕内，于是判定可见并立即返回，一次都
+# 没滚动；被截断节点的下边正好等于 screen_h，所以这里必须用严格小于
+# (vy2 < screen_h) 才能把「被钳到边缘」与「真正完整可见」区分开。
+fully_visible_center_match() {
+  local node bounds
+  node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E "resource-id=\"$1\"" | head -1)"
+  if [ -z "$node" ]; then return 1; fi
+  bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$node")"
+  if [ -z "$bounds" ]; then return 1; fi
+  read -r vx1 vy1 vx2 vy2 <<<"$bounds"
+  if [ "$vy1" -lt 0 ] || [ "$vy2" -ge "$screen_h" ] || [ "$vx1" -lt 0 ] || [ "$vx2" -gt "$screen_w" ]; then
+    return 1
+  fi
+  echo "$(( (vx1 + vx2) / 2 )) $(( (vy1 + vy2) / 2 ))"
+}
+
 # tap the center of a testID's node in the CURRENT $ui_xml (bounds-parsed)
 tap_testid() {
   local coords tap_x tap_y
@@ -373,6 +420,83 @@ fresh_dump() {
     return 1
   fi
   ui_xml="$("$adb_bin" -s "$serial" shell cat "$DEVICE_XML" | tr -d '\r')"
+}
+
+# scroll the CURRENT screen until testID $1 becomes visible (center inside the
+# viewport); swipes use proportions of the measured screen size, never fixed
+# pixels. Prints the center "x y" when found. Caller re-dumps between attempts.
+# 2026-11-25：定义从 [11c] 前移到 [6] 之前——[7] 起就要用（关于页的技术信息
+# 在页面最底部）。[7] 执行时还没有 [10] 量出的 screen_w/screen_h，此时从当前
+# dump 的根节点 bounds 现取视口尺寸（与 [10] 的推导同一口径），不写死像素。
+scroll_until_visible() {
+  local id="$1" coords sw_x sw_from sw_to attempt root_bounds
+  # 可选第 2 参：最大尝试次数（默认 6）。疫苗页因「记录」按钮热区扩到 48dp、
+  # 行主信息 14->16px，整页更高，固定 6 次在惯性滚动下余量不足（2026-11-20
+  # 色彩角色分层提交）；只加耐心，不弱化任何断言（免责/来源文案断言不变）。
+  local max_attempts="${2:-6}"
+  if [ -z "${screen_w:-}" ] || [ -z "${screen_h:-}" ]; then
+    root_bounds="$(printf '%s\n' "$ui_xml" | grep -m1 -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"')" || true
+    read -r _r_vp_x _r_vp_y screen_w screen_h <<<"$(sed -E 's/^bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"$/\1 \2 \3 \4/' <<<"$root_bounds")"
+    if ! [[ "${screen_w:-}" =~ ^[0-9]+$ ]] || [ "$screen_w" -le 0 ] || \
+       ! [[ "${screen_h:-}" =~ ^[0-9]+$ ]] || [ "$screen_h" -le 0 ]; then
+      echo "FAIL: $id: cannot derive the viewport size from the current dump" >&2
+      return 1
+    fi
+  fi
+  for attempt in $(seq 1 "$max_attempts"); do
+    if coords="$(visible_center_match "$id")"; then
+      echo "$coords"
+      return 0
+    fi
+    sw_x=$((screen_w / 2))
+    sw_from=$(( (screen_h * 3) / 4 ))
+    sw_to=$((screen_h / 4))
+    echo "      $id not visible yet (attempt $attempt), swiping up ($sw_x, $sw_from) -> ($sw_x, $sw_to) ..." >&2
+    "$adb_bin" -s "$serial" shell input swipe "$sw_x" "$sw_from" "$sw_x" "$sw_to" 500
+    sleep 1
+    if ! fresh_dump; then
+      return 1
+    fi
+  done
+  echo "FAIL: $id not visible after $max_attempts scroll attempts" >&2
+  return 1
+}
+
+# scroll the CURRENT screen until testID $1 is FULLY visible (its bounds not cut
+# by any window edge; see fully_visible_center_match for why the strict test is
+# required); swipes use proportions of the measured screen size, never fixed
+# pixels. Prints the center "x y" when found. Caller re-dumps between attempts.
+# 与 scroll_until_visible 同签名/同行为，只把判定换成严格版：用于断言节点本身
+# 内容的步骤（例如关于页最底部的技术信息），被截断的节点不能算「可见」。
+scroll_until_fully_visible() {
+  local id="$1" coords sw_x sw_from sw_to attempt root_bounds
+  local max_attempts="${2:-6}"
+  if [ -z "${screen_w:-}" ] || [ -z "${screen_h:-}" ]; then
+    root_bounds="$(printf '%s\n' "$ui_xml" | grep -m1 -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"')" || true
+    read -r _r_vp_x _r_vp_y screen_w screen_h <<<"$(sed -E 's/^bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"$/\1 \2 \3 \4/' <<<"$root_bounds")"
+    if ! [[ "${screen_w:-}" =~ ^[0-9]+$ ]] || [ "$screen_w" -le 0 ] || \
+       ! [[ "${screen_h:-}" =~ ^[0-9]+$ ]] || [ "$screen_h" -le 0 ]; then
+      echo "FAIL: $id: cannot derive the viewport size from the current dump" >&2
+      return 1
+    fi
+  fi
+  for attempt in $(seq 1 "$max_attempts"); do
+    if coords="$(fully_visible_center_match "$id")"; then
+      echo "$coords"
+      return 0
+    fi
+    sw_x=$((screen_w / 2))
+    sw_from=$(( (screen_h * 3) / 4 ))
+    sw_to=$((screen_h / 4))
+    echo "      $id not fully visible yet (attempt $attempt), swiping up ($sw_x, $sw_from) -> ($sw_x, $sw_to) ..." >&2
+    "$adb_bin" -s "$serial" shell input swipe "$sw_x" "$sw_from" "$sw_x" "$sw_to" 500
+    sleep 1
+    if ! fresh_dump; then
+      return 1
+    fi
+  done
+  echo "FAIL: $id not fully visible after $max_attempts scroll attempts" >&2
+  return 1
 }
 
 # System status-bar height (top inset, px) parsed from dumpsys — never
@@ -720,11 +844,16 @@ else
   echo "      disclaimer-banner not shown (already dismissed on this device): OK"
 fi
 
-# --- [7/13] DB assertions on the 我的 tab ---
+# --- [7/13] DB assertions on the 我的 tab -> 关于 page (2026-11-25 moved) ---
 # db-user-version "schema v3" + db-activity-types "活动类型 23" are the only
 # on-device proof that the migrations (v1 + v2 + v3) and the 23-row seed really
 # ran against real expo-sqlite.
-echo "[7/13] 我的 tab: db-user-version v3 + db-activity-types 23 ..."
+# 2026-11-25：「我的」页改版，数据库状态卡（schema / 活动类型 / 记录 / 宝宝档案）
+# 整块挪到「关于」页最底部的「技术信息（排查问题用）」。本步因此改为：
+# 我的 tab -> mine-profile-link 存在 -> 点 mine-about-link -> 关于页 ->
+# 向下滚到 db-user-version / db-record-count 可见 -> 断言与解析（数值与格式
+# 完全不变）-> 点 about-back 回到我的 tab（mine-data-link 存在为证）。
+echo "[7/13] 我的 tab -> 关于页: db-user-version v3 + db-activity-types 23 ..."
 # 底栏 tab 的 content-desc 形如 "<图标字形>, 我的" / "<图标字形>, 首页"（实测）。
 # 2026-11-23：定位从子串 `[^"]*我的` / `[^"]*首页` 收紧为 `[^"]*, 我的` /
 # `[^"]*, 首页`（后缀锚定）——「我的」页新增的「项目管理（…首页显示）」入口
@@ -753,6 +882,47 @@ if ! fresh_dump; then
   exit 1
 fi
 
+# 新增断言（2026-11-25，只加不减）：我的页最上面一行「宝宝档案」入口存在
+if ! assert_testid_exists "$ui_xml" mine-profile-link; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      mine-profile-link present: OK"
+
+# 新增断言（2026-11-25，只加不减）：档案行副标题显示实际值，不再是固定「生日、性别」。
+# 模拟器路径本步刚把生日设为 $birthday_label 且还没选性别 → 副标题应等于该生日；
+# 真机路径实际生日未知 → 只断言存在。
+if [ "$onboarding_ran" -eq 1 ]; then
+  assert_testid_text "$ui_xml" mine-profile-subtitle "$birthday_label" || { dump_fail_summary "$ui_xml"; exit 1; }
+  echo "      mine-profile-subtitle shows the actual birthday '$birthday_label': OK"
+else
+  assert_testid_exists "$ui_xml" mine-profile-subtitle || { dump_fail_summary "$ui_xml"; exit 1; }
+  echo "      mine-profile-subtitle present (physical device, birthday value unknown): OK"
+fi
+
+# 数据库状态卡已挪到关于页：点 mine-about-link 进入关于页
+about_coords="$(scroll_until_visible mine-about-link)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r ab_x ab_y <<<"$about_coords"
+echo "      tapping mine-about-link at ($ab_x, $ab_y) ..."
+"$adb_bin" -s "$serial" shell input tap "$ab_x" "$ab_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" about-screen; then
+  echo "FAIL: mine-about-link did not open the about screen" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      about-screen present: OK"
+
+# 技术信息在关于页最底部：向下滚动直到 db-record-count 完全可见。
+# 用严格版（fully）而不是 db-user-version：实测被截断节点的 bounds 会被钳到
+# screen_h，旧判定会「立即成功」而一次都不滚。db-record-count 完整可见 ⇒ 它
+# 上面的 db-user-version / db-activity-types 必然在 dump 树中；宝宝档案在它
+# 下面，本步不断言。
+scroll_until_fully_visible db-record-count 10 >/dev/null || { dump_fail_summary "$ui_xml"; exit 1; }
+
 assert_fail=0
 # 2026-11-24：迁移 v2 新增 countdown 表 → user_version 从 1 变成 2；
 # 2026-11-25：迁移 v3 新增 note 表 → user_version 变成 3（断言同步收紧为 v3，
@@ -772,6 +942,7 @@ echo "      db-user-version contains v3, db-activity-types contains 23: OK"
 # the soft-deleted row is restored), so the data page's JSON export must report
 # base+3 — a parsed number, never just "non-zero". COUNT(*) counts soft-deleted
 # rows too, which matches buildBackup's SELECT * FROM record on purpose.
+scroll_until_fully_visible db-record-count 10 >/dev/null || { dump_fail_summary "$ui_xml"; exit 1; }
 mine_record_text="$(text_of_testid db-record-count || true)"
 mine_record_base="$(sed -E -n 's/^记录 ([0-9]+)$/\1/p' <<<"$mine_record_text")"
 if [ -z "$mine_record_base" ]; then
@@ -780,6 +951,22 @@ if [ -z "$mine_record_base" ]; then
   exit 1
 fi
 echo "      db-record-count '$mine_record_text' parsed (base=$mine_record_base): OK"
+
+# 回我的 tab（照 [11g] 的 about-back 写法；mine-data-link 存在 = 确实回到了我的页）
+if ! tap_testid about-back; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" mine-data-link; then
+  echo "FAIL: about-back did not return to the mine tab (mine-data-link missing)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      about-back -> mine tab: OK"
 
 # switch back to the 首页 tab and re-dump, so the home steps parse fresh bounds
 home_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 首页"' | head -1)"
@@ -1685,34 +1872,6 @@ hide_ime_or_fail() {
   echo "      IME hidden: OK"
 }
 
-# scroll the CURRENT screen until testID $1 becomes visible (center inside the
-# viewport); swipes use proportions of the measured screen size, never fixed
-# pixels. Prints the center "x y" when found. Caller re-dumps between attempts.
-scroll_until_visible() {
-  local id="$1" coords sw_x sw_from sw_to attempt
-  # 可选第 2 参：最大尝试次数（默认 6）。疫苗页因「记录」按钮热区扩到 48dp、
-  # 行主信息 14->16px，整页更高，固定 6 次在惯性滚动下余量不足（2026-11-20
-  # 色彩角色分层提交）；只加耐心，不弱化任何断言（免责/来源文案断言不变）。
-  local max_attempts="${2:-6}"
-  for attempt in $(seq 1 "$max_attempts"); do
-    if coords="$(visible_center_match "$id")"; then
-      echo "$coords"
-      return 0
-    fi
-    sw_x=$((screen_w / 2))
-    sw_from=$(( (screen_h * 3) / 4 ))
-    sw_to=$((screen_h / 4))
-    echo "      $id not visible yet (attempt $attempt), swiping up ($sw_x, $sw_from) -> ($sw_x, $sw_to) ..." >&2
-    "$adb_bin" -s "$serial" shell input swipe "$sw_x" "$sw_from" "$sw_x" "$sw_to" 500
-    sleep 1
-    if ! fresh_dump; then
-      return 1
-    fi
-  done
-  echo "FAIL: $id not visible after $max_attempts scroll attempts" >&2
-  return 1
-}
-
 # home may have been left scrolled to the bottom (the entry links live under
 # the 12-card stream): swipe DOWN until home-hero is VISIBLE again (center
 # inside the viewport), re-dumping between attempts. Never hardcodes pixels.
@@ -2405,13 +2564,16 @@ if ! fresh_dump; then
   exit 1
 fi
 
-# --- [11e3/13] mine tab AFTER the import: no-restart focus re-read (1986421 guard) ---
+# --- [11e3/13] about page AFTER the import: no-restart focus re-read (1986421 guard) ---
 # 1986421 fixed "the mine page goes stale after the import" (useMemo([]) ->
 # useFocusEffect re-read) but no smoke assert guarded it: db-record-count was
 # parsed ONCE in [7] as the export base and never re-parsed afterwards. This
-# step runs on the mine tab WITHOUT restarting the app (that is the whole
-# point: the assert only proves a refresh if the SAME process re-reads on
-# focus), so re-parse it now:
+# step runs WITHOUT restarting the app (that is the whole point: the assert
+# only proves a refresh if the SAME process re-reads on focus), so re-parse it
+# now.
+# 2026-11-25: the database-status card moved from the 我的 tab to the bottom of
+# the 关于 page (技术信息), so this step now goes mine-about-link -> about ->
+# scroll to db-record-count -> re-parse -> about-back, WITHOUT an app restart.
 #   - automated import path: exactly 2 records arrived (the synthetic backup),
 #     so the count must read base + 3 ([9]/[10]/[11c]) + 2 = base + 5; a stale
 #     page would still show base + 3 here.
@@ -2419,7 +2581,22 @@ fi
 #     must still read base + 3 — the no-restart re-parse is still exercised.
 # db-activity-types must still read 23 (the import must not disturb the
 # seeded types).
-echo "[11e3/13] mine tab after import: db-record-count re-parsed WITHOUT an app restart ..."
+echo "[11e3/13] about page after import: db-record-count re-parsed WITHOUT an app restart ..."
+about_coords="$(scroll_until_visible mine-about-link)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r ab_x ab_y <<<"$about_coords"
+echo "      tapping mine-about-link at ($ab_x, $ab_y) ..."
+"$adb_bin" -s "$serial" shell input tap "$ab_x" "$ab_y"
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" about-screen; then
+  echo "FAIL: mine-about-link did not open the about screen after the import" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+# 技术信息在关于页最底部：滚动到 db-record-count / db-activity-types 可见
+scroll_until_fully_visible db-record-count 10 >/dev/null || { dump_fail_summary "$ui_xml"; exit 1; }
 after_import_text="$(text_of_testid db-record-count || true)"
 after_import_n="$(sed -E -n 's/^记录 ([0-9]+)$/\1/p' <<<"$after_import_text")"
 if [ "$import_automated" -eq 1 ]; then
@@ -2446,6 +2623,22 @@ if ! assert_testid_text "$ui_xml" db-activity-types 23; then
   exit 1
 fi
 echo "      db-activity-types still 23 after import: OK"
+
+# 回我的 tab（[11f] 从 mine-settings-link 开始；about-back 后 mine-data-link 为证）
+if ! tap_testid about-back; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" mine-data-link; then
+  echo "FAIL: about-back did not return to the mine tab (mine-data-link missing)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      about-back -> mine tab (before [11f]): OK"
 
 # --- [11f/13] settings (M5a): mine entry -> theme dark/light PIXEL evidence ---
 # -> time format 12h/24h asserts on the timeline -> settings restored.
@@ -2789,6 +2982,16 @@ shot_about="$OUT_DIR/about-page-$(date +%Y%m%d-%H%M%S).png"
 "$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-about.png
 "$adb_bin" -s "$serial" pull /sdcard/enen-smoke-about.png "$shot_about" >/dev/null
 echo "      about page evidence: $shot_about"
+
+# 2026-11-25 新增断言（只加不减）：技术信息（数据库状态卡）在关于页最底部，
+# db-user-version 必须能在关于页上滚动到并读到（原在「我的」页，已挪到这里）
+scroll_until_visible db-user-version 10 >/dev/null || { dump_fail_summary "$ui_xml"; exit 1; }
+if ! assert_testid_exists "$ui_xml" db-user-version; then
+  echo "FAIL: about page is missing the technical info block (db-user-version)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      db-user-version present on the about page (technical info at the bottom): OK"
 
 if ! tap_testid about-back; then
   dump_fail_summary "$ui_xml"
@@ -3628,6 +3831,416 @@ fi
 countdown_note="countdown: derived hero $hero_days_text (birthday $birthday_target, device today $today_dev), new row '$row_title_text'=$row_days_text 天 (target $countdown_target), memo summary '${memo_summary_text:-<skipped>}'"
 echo "      $countdown_note"
 
+# --- [11l/13] 备忘 tab + 备忘录（2026-11-25，只新增断言） ---
+# 覆盖：备忘页「备忘录」子项目（空态摘要）→ 备忘录列表（空态 + 状态栏守卫）
+# → 新增页空输入保存报错「不能都为空」→ 键盘不遮挡保存按钮（回归守卫：键盘
+# 仍打开时 note-save 的下边不得越过 dumpsys window 里 type=ime frame 的顶边，
+# 并在键盘仍然打开的状态下直接点保存）→ 无标题时正文首行当标题 → 再建一条
+# （标题 + 正文）→ 最近修改的排在最前 → 长按删除 + 5 秒撤销条 → 撤销恢复
+# → 回备忘页读摘要 → 回首页 tab。
+# 只在模拟器上跑：本步会新建两条、软删并撤销一条；真机上那是用户的真实数据，
+# 且「共 2 条」等断言依赖每轮 pm clear 的空起点（见注释）。
+echo "[11l/13] 备忘 tab -> 备忘录: 空态 + 键盘不遮挡保存 + 新建两条 + 长按删除/撤销 ..."
+if [ "$device_kind" != "emulator" ]; then
+  echo "NOTE: 物理设备 -> [11l] 跳过（会新建 / 软删真实备忘录；断言依赖 pm clear 的空起点）"
+  memo_notes_note="notes: skipped on physical device"
+else
+  # [11k] 结束在首页 tab；重新点进「备忘」tab（content-desc 后缀锚定，同 11k）。
+  if ! fresh_dump; then
+    exit 1
+  fi
+  if ! assert_testid_exists "$ui_xml" home-hero; then
+    echo "FAIL: [11l] 起点不在首页（home-hero 缺失；[11k] 应已回到首页）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  memo_tab_node_notes="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 备忘"' | head -1 || true)"
+  if [ -z "$memo_tab_node_notes" ]; then
+    echo "FAIL: [11l] 备忘 tab node not found in dump" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  memo_tab_bounds_notes="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$memo_tab_node_notes")"
+  if [ -z "$memo_tab_bounds_notes" ]; then
+    echo "FAIL: [11l] 备忘 tab node has no parsable bounds: $memo_tab_node_notes" >&2
+    exit 1
+  fi
+  read -r ntmx1 ntmy1 ntmx2 ntmy2 <<<"$memo_tab_bounds_notes"
+  notes_tab_x=$(( (ntmx1 + ntmx2) / 2 ))
+  notes_tab_y=$(( (ntmy1 + ntmy2) / 2 ))
+  echo "      tapping 备忘 tab at (${notes_tab_x}, ${notes_tab_y}) ..."
+  "$adb_bin" -s "$serial" shell input tap "$notes_tab_x" "$notes_tab_y"
+  sleep 2
+  if ! fresh_dump; then
+    exit 1
+  fi
+  if ! assert_testid_exists "$ui_xml" memo-screen; then
+    echo "FAIL: [11l] 备忘 tab 没有打开备忘页（memo-screen 缺失）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  if ! assert_testid_exists "$ui_xml" memo-notes-link; then
+    echo "FAIL: [11l] 备忘页没有「备忘录」子项目（memo-notes-link 缺失）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  memo_notes_summary_text="$(text_of_testid memo-notes-summary)"
+  echo "      memo notes summary (before): '${memo_notes_summary_text:-<missing>}'"
+
+  # 进入备忘录列表
+  tap_testid_or_fail memo-notes-link || exit 1
+  sleep 2
+  if ! fresh_dump; then
+    exit 1
+  fi
+  if ! assert_testid_exists "$ui_xml" notes-screen; then
+    echo "FAIL: [11l] 备忘 → 备忘录 没有打开列表页（notes-screen 缺失）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  existing_note_rows="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -cE 'resource-id="note-row-title-[^"]*"' || true)"
+  echo "      existing note rows: $existing_note_rows"
+  # 本步只在模拟器上跑（每轮 pm clear），空库是「共 2 条」等断言的前提。
+  # 非空时直接 FAIL，不让空态断言在「已有数据」上真空通过或误报。
+  if [ "$existing_note_rows" -ne 0 ]; then
+    echo "FAIL: [11l] 空库前提不成立：备忘录列表已有 $existing_note_rows 行（模拟器每轮应 pm clear）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  if [ "$memo_notes_summary_text" != "还没有备忘录，点进去添加" ]; then
+    echo "FAIL: [11l] 空库时 memo-notes-summary 是 '$memo_notes_summary_text'，期望「还没有备忘录，点进去添加」" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  if ! assert_testid_exists "$ui_xml" notes-empty; then
+    echo "FAIL: [11l] 空库时列表页没有空态（notes-empty 缺失）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  assert_no_clickable_in_status_bar "notes" || { dump_fail_summary "$ui_xml"; exit 1; }
+
+  # 空输入保存 → 页面内校验错误（不写库）
+  tap_testid_or_fail notes-add || exit 1
+  sleep 2
+  if ! fresh_dump; then
+    exit 1
+  fi
+  if ! assert_testid_exists "$ui_xml" note-edit-screen; then
+    echo "FAIL: [11l] 点「＋」没有打开新增备忘录页（note-edit-screen 缺失）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  tap_testid_or_fail note-save || exit 1
+  sleep 1
+  if ! fresh_dump; then
+    exit 1
+  fi
+  if ! assert_testid_text "$ui_xml" note-error "不能都为空"; then
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  echo "      empty save -> note-error contains 不能都为空: OK"
+
+  # --- 键盘回归守卫：键盘打开时保存按钮必须完全在键盘上方 ---
+  tap_testid_or_fail note-body-input || exit 1
+  sleep 1
+  "$adb_bin" -s "$serial" shell input text SmokeNote1
+  sleep 1
+  notes_ime_shown=0
+  for notes_ime_attempt in 1 2 3 4 5; do
+    notes_ime_shown="$("$adb_bin" -s "$serial" shell dumpsys input_method 2>/dev/null | grep -c 'mInputShown=true' || true)"
+    if [ "$notes_ime_shown" != "0" ]; then
+      break
+    fi
+    echo "      soft IME not shown yet (attempt $notes_ime_attempt), waiting ..."
+    sleep 1
+  done
+  if [ "$notes_ime_shown" = "0" ]; then
+    echo "FAIL: [11l] 点正文框并输入后软键盘没有弹出（dumpsys input_method 无 mInputShown=true）——无法验证保存按钮是否被遮挡，按失败处理" >&2
+    exit 1
+  fi
+  echo "      soft IME shown (mInputShown=true): OK"
+  # 键盘顶部 = dumpsys window 里 IME 窗口 frame 的 y1（从 dump 解析，不写死像素）。
+  # 取「最小的正 y1」：IME 可能同时有隐藏 source（frame 顶边 = 屏幕底部或 0），
+  # 选第一个可能选到整屏高的隐藏 frame，从而让被遮挡的按钮真空通过。
+  notes_ime_top=""
+  while IFS= read -r notes_ime_line; do
+    [ -z "$notes_ime_line" ] && continue
+    notes_ime_candidate="$(sed -E -n 's/.*[Ff]rame=\[[0-9]+,([0-9]+)\]\[[0-9]+,[0-9]+\].*/\1/p' <<<"$notes_ime_line")"
+    case "$notes_ime_candidate" in
+      ''|*[!0-9]*) continue ;;
+    esac
+    if [ "$notes_ime_candidate" -gt 0 ]; then
+      if [ -z "$notes_ime_top" ] || [ "$notes_ime_candidate" -lt "$notes_ime_top" ]; then
+        notes_ime_top="$notes_ime_candidate"
+      fi
+    fi
+  done < <("$adb_bin" -s "$serial" shell dumpsys window 2>/dev/null | tr -d '\r' |
+    grep -iE 'type=ime' | grep -E '[Ff]rame=\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' || true)
+  if [ -z "$notes_ime_top" ]; then
+    echo "FAIL: [11l] 从 dumpsys window 取不到 IME 的 type=ime frame=[x1,y1][x2,y2]（y1>0）——拒绝盲判" >&2
+    exit 1
+  fi
+  echo "      keyboard top (type=ime frame y1): ${notes_ime_top}px"
+  if ! fresh_dump; then
+    exit 1
+  fi
+  notes_save_bounds="$(bounds_of note-save)" || { dump_fail_summary "$ui_xml"; exit 1; }
+  read -r notes_save_x1 notes_save_y1 notes_save_x2 notes_save_y2 <<<"$notes_save_bounds"
+  echo "      note-save bounds (keyboard open): [${notes_save_x1},${notes_save_y1}][${notes_save_x2},${notes_save_y2}]"
+  if [ "$notes_save_y2" -gt "$notes_ime_top" ]; then
+    echo "FAIL: [11l] 键盘打开时 note-save 被遮挡：note-save 下边 y2=${notes_save_y2} > 键盘顶部 y1=${notes_ime_top}（bounds [${notes_save_x1},${notes_save_y1}][${notes_save_x2},${notes_save_y2}]）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  echo "      note-save y2=${notes_save_y2} <= keyboard top ${notes_ime_top}: OK (keyboard does not cover save)"
+  # 键盘仍然打开，直接点保存（先不 hide_ime —— 这是用户实际会走的那条路径）
+  tap_testid_or_fail note-save || exit 1
+  sleep 2
+  if ! fresh_dump; then
+    exit 1
+  fi
+  if ! assert_testid_exists "$ui_xml" notes-screen; then
+    echo "FAIL: [11l] 键盘打开时点保存没有回到备忘录列表（notes-screen 缺失）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  echo "      save with IME still open -> notes list: OK"
+  notes_ime_after_save="$("$adb_bin" -s "$serial" shell dumpsys input_method 2>/dev/null | grep -c 'mInputShown=true' || true)"
+  if [ "$notes_ime_after_save" != "0" ]; then
+    echo "      soft IME still shown after save, hiding before list assertions ..."
+    if ! hide_ime_or_fail; then
+      exit 1
+    fi
+    if ! fresh_dump; then
+      exit 1
+    fi
+    if ! assert_testid_exists "$ui_xml" notes-screen; then
+      echo "FAIL: [11l] 隐藏键盘后不在备忘录列表（notes-screen 缺失）" >&2
+      dump_fail_summary "$ui_xml"
+      exit 1
+    fi
+  fi
+
+  # 无标题 + 正文 SmokeNote1 → 正文首行当标题
+  note1_title_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'resource-id="note-row-title-[^"]*"' | grep -F 'text="SmokeNote1"' | head -1 || true)"
+  if [ -z "$note1_title_node" ]; then
+    echo "FAIL: [11l] 列表中找不到标题为 SmokeNote1 的行（无标题时应以正文首行当标题）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  note1_id="$(sed -E -n 's/.*resource-id="note-row-title-([^"]*)".*/\1/p' <<<"$note1_title_node")"
+  if [ -z "$note1_id" ]; then
+    echo "FAIL: [11l] 无法从 dump 解析 SmokeNote1 行的 id: $note1_title_node" >&2
+    exit 1
+  fi
+  if ! assert_testid_text "$ui_xml" "note-row-title-$note1_id" SmokeNote1; then
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  echo "      note row id=$note1_id title=SmokeNote1 (body first line used as title): OK"
+
+  # 再建一条：标题 SmokeT / 正文 SmokeB（最近修改的排在最前）
+  tap_testid_or_fail notes-add || exit 1
+  sleep 2
+  if ! fresh_dump; then
+    exit 1
+  fi
+  if ! assert_testid_exists "$ui_xml" note-edit-screen; then
+    echo "FAIL: [11l] 第二次点「＋」没有打开新增页（note-edit-screen 缺失）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  tap_testid_or_fail note-title-input || exit 1
+  sleep 1
+  "$adb_bin" -s "$serial" shell input text SmokeT
+  sleep 1
+  if ! hide_ime_or_fail; then
+    exit 1
+  fi
+  if ! fresh_dump; then
+    exit 1
+  fi
+  tap_testid_or_fail note-body-input || exit 1
+  sleep 1
+  "$adb_bin" -s "$serial" shell input text SmokeB
+  sleep 1
+  if ! hide_ime_or_fail; then
+    exit 1
+  fi
+  if ! fresh_dump; then
+    exit 1
+  fi
+  tap_testid_or_fail note-save || exit 1
+  sleep 2
+  if ! fresh_dump; then
+    exit 1
+  fi
+  if ! assert_testid_exists "$ui_xml" notes-screen; then
+    echo "FAIL: [11l] 保存第二条后没有回到备忘录列表（notes-screen 缺失）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  note2_title_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'resource-id="note-row-title-[^"]*"' | head -1 || true)"
+  if [ -z "$note2_title_node" ]; then
+    echo "FAIL: [11l] 保存第二条后列表里没有任何 note-row-title- 节点" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  note2_id="$(sed -E -n 's/.*resource-id="note-row-title-([^"]*)".*/\1/p' <<<"$note2_title_node")"
+  if [ -z "$note2_id" ] || [ "$note2_id" = "$note1_id" ]; then
+    echo "FAIL: [11l] 第一行不是刚建的 SmokeT（note1_id=$note1_id, top_id=${note2_id:-<empty>}）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  if ! assert_testid_text "$ui_xml" "note-row-title-$note2_id" SmokeT; then
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  if ! assert_testid_text "$ui_xml" "note-row-preview-$note2_id" SmokeB; then
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  echo "      two notes: top row id=$note2_id title=SmokeT preview=SmokeB (most recently edited first): OK"
+
+  # --- 长按删除 → 5 秒撤销条 → 撤销恢复（软删，绝不 DELETE） ---
+  note1_row_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -F "resource-id=\"note-row-$note1_id\"" | head -1 || true)"
+  if [ -z "$note1_row_node" ]; then
+    echo "FAIL: [11l] 列表里找不到第一条备忘录的行（note-row-$note1_id）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  note1_row_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$note1_row_node")"
+  if [ -z "$note1_row_bounds" ]; then
+    echo "FAIL: [11l] note-row-$note1_id 没有可解析的 bounds: $note1_row_node" >&2
+    exit 1
+  fi
+  read -r note1_row_x1 note1_row_y1 note1_row_x2 note1_row_y2 <<<"$note1_row_bounds"
+  note1_row_x=$(( (note1_row_x1 + note1_row_x2) / 2 ))
+  note1_row_y=$(( (note1_row_y1 + note1_row_y2) / 2 ))
+  echo "      long-pressing SmokeNote1 row at (${note1_row_x}, ${note1_row_y}) ..."
+  "$adb_bin" -s "$serial" shell input swipe "$note1_row_x" "$note1_row_y" "$note1_row_x" "$note1_row_y" 900
+  sleep 1
+  if ! fresh_dump; then
+    exit 1
+  fi
+  notes_confirm_lines="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g')"
+  if ! grep -qF 'text="删除这条备忘录？"' <<<"$notes_confirm_lines"; then
+    echo "FAIL: [11l] 长按备忘录后没有出现删除确认框（text=\"删除这条备忘录？\"）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  echo "      long-press confirm dialog up: OK"
+  notes_del_line="$(grep -F 'text="删除"' <<<"$notes_confirm_lines" | head -1 || true)"
+  if [ -z "$notes_del_line" ]; then
+    echo "FAIL: [11l] 删除确认框里没有 text=\"删除\" 按钮" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  notes_del_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$notes_del_line")"
+  if [ -z "$notes_del_bounds" ]; then
+    echo "FAIL: [11l] 删除确认按钮没有可解析的 bounds: $notes_del_line" >&2
+    exit 1
+  fi
+  read -r notes_del_x1 notes_del_y1 notes_del_x2 notes_del_y2 <<<"$notes_del_bounds"
+  notes_del_x=$(( (notes_del_x1 + notes_del_x2) / 2 ))
+  notes_del_y=$(( (notes_del_y1 + notes_del_y2) / 2 ))
+  echo "      tapping 删除 (confirm) at ($notes_del_x, $notes_del_y) ..."
+  "$adb_bin" -s "$serial" shell input tap "$notes_del_x" "$notes_del_y"
+  # NO sleep：撤销条 5 秒后自动消失，dump 必须落在窗口内（uiautomator 自己会等 idle）
+  if ! fresh_dump; then
+    exit 1
+  fi
+  if ! assert_testid_exists "$ui_xml" undo-bar; then
+    echo "FAIL: [11l] 删除后没有出现 undo-bar（5 秒撤销窗口）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  echo "      undo-bar appeared after delete: OK"
+  tap_testid_or_fail undo-button || exit 1
+  sleep 2
+  if ! fresh_dump; then
+    exit 1
+  fi
+  if ! assert_testid_absent "$ui_xml" undo-bar; then
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  if ! assert_testid_exists "$ui_xml" "note-row-$note1_id"; then
+    echo "FAIL: [11l] 撤销后 SmokeNote1 那一行没有回来（note-row-$note1_id 缺失）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  notes_title_nodes_after_undo="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'resource-id="note-row-title-[^"]*"' || true)"
+  notes_row_count_after_undo="$(printf '%s\n' "$notes_title_nodes_after_undo" | grep -c 'resource-id="note-row-title-' || true)"
+  if [ "$notes_row_count_after_undo" != "2" ]; then
+    echo "FAIL: [11l] 撤销后列表应有 2 行，实际=$notes_row_count_after_undo" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  notes_first_title_after_undo="$(printf '%s\n' "$notes_title_nodes_after_undo" | head -1 | sed -E -n 's/.* text="([^"]*)".*/\1/p')"
+  echo "      undo restored SmokeNote1; list has 2 rows (top display title '$notes_first_title_after_undo'): OK"
+
+  # --- 回备忘页：摘要 count = 现有 + 2，且「最近」与列表第一行口径一致 ---
+  tap_testid_or_fail notes-back || exit 1
+  sleep 2
+  if ! fresh_dump; then
+    exit 1
+  fi
+  if ! assert_testid_exists "$ui_xml" memo-screen; then
+    echo "FAIL: [11l] 备忘录返回没有回到备忘页（memo-screen 缺失）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  notes_summary_text="$(text_of_testid memo-notes-summary)"
+  echo "      memo notes summary after undo: '${notes_summary_text:-<missing>}'"
+  notes_expected_total=$(( existing_note_rows + 2 ))
+  notes_summary_prefix="共 ${notes_expected_total} 条 · 最近："
+  case "$notes_summary_text" in
+    "$notes_summary_prefix"*) notes_summary_recent="${notes_summary_text#"$notes_summary_prefix"}" ;;
+    *)
+      echo "FAIL: [11l] memo-notes-summary '$notes_summary_text' 不是「${notes_summary_prefix}...」（期望 $notes_expected_total 条）" >&2
+      dump_fail_summary "$ui_xml"
+      exit 1
+      ;;
+  esac
+  # 撤销会把该条 updated_at 刷新为当前时间，所以「最近」不一定是最后新建的
+  # SmokeT；这里断言摘要与列表第一行（同一 updated_at 倒序口径）完全一致，
+  # 两条独立读取路径对齐，而不是假定某个固定标题。
+  if [ -z "$notes_first_title_after_undo" ] || [ "$notes_summary_recent" != "$notes_first_title_after_undo" ]; then
+    echo "FAIL: [11l] 摘要「最近」='$notes_summary_recent' 与撤销后列表第一行标题 '$notes_first_title_after_undo' 不一致" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  echo "      summary '$notes_summary_text' matches the list's top row: OK"
+
+  # 回首页 tab，保证 [12]/[13] 的前提（与 [11k] 结尾一致）
+  home_tab_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 首页"' | head -1 || true)"
+  if [ -z "$home_tab_node" ]; then
+    echo "FAIL: [11l] 首页 tab node not found after the notes step" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  home_tab_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$home_tab_node")"
+  read -r htx1 hty1 htx2 hty2 <<<"$home_tab_bounds"
+  home_tab_x=$(( (htx1 + htx2) / 2 ))
+  home_tab_y=$(( (hty1 + hty2) / 2 ))
+  echo "      tapping 首页 tab at (${home_tab_x}, ${home_tab_y}) ..."
+  "$adb_bin" -s "$serial" shell input tap "$home_tab_x" "$home_tab_y"
+  sleep 2
+  if ! fresh_dump; then
+    exit 1
+  fi
+  if ! assert_testid_exists "$ui_xml" home-hero; then
+    echo "FAIL: [11l] 从备忘 tab 点首页没有回到首页（home-hero 缺失）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+
+  memo_notes_note="notes: empty->2 (id $note1_id 'SmokeNote1' via body-first-line, $note2_id 'SmokeT'/'SmokeB' newest-first), IME top ${notes_ime_top}px vs note-save y2 ${notes_save_y2}px (not covered, saved with IME open), long-press delete + undo, summary '$notes_summary_text'"
+  echo "      $memo_notes_note"
+fi
+
 # --- [12/13] crash / ANR check in logcat (snapshot before exit) ---
 # Pattern is intentionally narrower than 'FATAL|AndroidRuntime|ANR|Force finishing':
 #  - our own adb shell tools (uiautomator/am/dumpsys) emit benign D/I 'AndroidRuntime'
@@ -3654,4 +4267,4 @@ if [ -n "$fail_reason" ]; then
   exit 1
 fi
 
-echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/import/post-import-ongoing-bar-absent/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text)/search(entry->screen + initial guide + count '共 0 条' + zzzsmoke no-hit empty state + clear->guide + back)/vaccines(title+summary+disclaimer+source, $vaccine_row_count dose rows, back->home)/history-edit(card-open type-records-screen + $rec_row_count rows + long-press confirm + cancel + row->edit + timeline day-hint + growth-history-edit + saved-bar/saved-edit)/memo-countdown($countdown_note) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete(confirm)/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, post-import mine re-read: $mine_guard_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, search: initial '$search_count_text' + guide + ASCII 'zzzsmoke' -> no-hit empty state, vaccines page: $vaccine_row_count dose rows visible, history-edit: type-records list $rec_row_count rows (long-press confirm 删除这条记录？ + cancel unchanged), saved-bar after 30 ml, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about/search/vaccines/memo/countdown/countdown-edit), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / ${shot_search_init:-<none>} / ${shot_search_empty:-<none>} / $shot_vaccines / $shot_type_list / $shot_longpress / $shot_hint / $shot_growth_edit / $shot_saved / $shot"
+echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/import/post-import-ongoing-bar-absent/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text)/search(entry->screen + initial guide + count '共 0 条' + zzzsmoke no-hit empty state + clear->guide + back)/vaccines(title+summary+disclaimer+source, $vaccine_row_count dose rows, back->home)/history-edit(card-open type-records-screen + $rec_row_count rows + long-press confirm + cancel + row->edit + timeline day-hint + growth-history-edit + saved-bar/saved-edit)/memo-countdown($countdown_note)/memo-notes($memo_notes_note) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete(confirm)/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, post-import mine re-read: $mine_guard_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, search: initial '$search_count_text' + guide + ASCII 'zzzsmoke' -> no-hit empty state, vaccines page: $vaccine_row_count dose rows visible, history-edit: type-records list $rec_row_count rows (long-press confirm 删除这条记录？ + cancel unchanged), saved-bar after 30 ml, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about/search/vaccines/memo/countdown/countdown-edit/notes), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / ${shot_search_init:-<none>} / ${shot_search_empty:-<none>} / $shot_vaccines / $shot_type_list / $shot_longpress / $shot_hint / $shot_growth_edit / $shot_saved / $shot"

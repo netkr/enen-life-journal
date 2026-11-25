@@ -65,7 +65,7 @@ export default function AllActivitiesScreen() {
         <Pressable testID="all-activities-back" onPress={goBack} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}>
           <Text style={[styles.backText, { color: tokens.primaryText }]}>‹ 返回</Text>
         </Pressable>
-        <Text style={[styles.title, { color: tokens.textPrimary }]}>全部活动</Text>
+        <Text style={[styles.title, { color: tokens.textPrimary }]}>更多记录项目</Text>
         <View style={styles.topBarSpacer} />
       </View>
 

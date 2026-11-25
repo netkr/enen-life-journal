@@ -197,7 +197,7 @@ export default function VaccinesScreen() {
             testID="vaccines-type-deleted"
             style={[styles.notice, { borderColor: tokens.border, backgroundColor: tokens.surface }]}>
             <Text style={[styles.noticeText, { color: tokens.textSecondary }]}>
-              疫苗接种项目已删除，可在项目管理中恢复
+              疫苗接种项目已删除，可在『我的 → 首页显示哪些项目』中恢复
             </Text>
           </View>
         )}

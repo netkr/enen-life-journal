@@ -17,6 +17,11 @@
  *   （testID growth-history，日期倒序、最多 10 条，点行 = 点图上那个点；
  *   超过 10 条给「查看全部」跳时间轴）。取数与文案规则在
  *   src/logic/growthSummary.ts（纯函数 + tests/growthSummary.test.ts）。
+ * - 2026-11-25：图表上方新增「记身高 / 记体重 / 记头围」三个记录按钮
+ *   （testID growth-add-height / growth-add-weight / growth-add-head，≥48dp），
+ *   点开既有录入弹窗，保存返回后 useFocusEffect 的 loadGrowth 重读，曲线立即更新。
+ *   对应活动类型被软删时该按钮置灰并提示可在「首页显示哪些项目」恢复
+ *   （与疫苗页判断 vaccine 被删同一套 liveTypeIds 口径）。
  */
 
 import { router, useFocusEffect } from 'expo-router';
@@ -65,12 +70,25 @@ const TYPE_BY_INDICATOR: Readonly<Record<Indicator, string>> = {
   head_circumference_for_age: 'head_circumference',
 };
 
+/**
+ * 记录按钮（2026-11-25）：身高 / 体重 / 头围 → 既有录入弹窗。
+ * testID 固定（冒烟可定位）；类型 id 与活动类型的 id 一致（seed 约定）。
+ */
+const ADD_BUTTONS: ReadonlyArray<{ typeId: string; testID: string; label: string }> = [
+  { typeId: 'height', testID: 'growth-add-height', label: '记身高' },
+  { typeId: 'weight', testID: 'growth-add-weight', label: '记体重' },
+  { typeId: 'head_circumference', testID: 'growth-add-head', label: '记头围' },
+];
+
 export default function GrowthScreen() {
   const { tokens } = useTokens();
   const insets = useSafeAreaInsets();
   const baby = useAppStore((s) => s.baby);
   const growthRecords = useAppStore((s) => s.growthRecords);
   const loadGrowth = useAppStore((s) => s.loadGrowth);
+  // 记录按钮的可用性：身高 / 体重 / 头围项目被软删后按钮置灰（与疫苗页同一口径）。
+  // liveTypeIds 来自 store（首页 refresh / 项目管理写操作后刷新）。
+  const liveTypeIds = useAppStore((s) => s.liveTypeIds);
 
   useFocusEffect(
     useCallback(() => {
@@ -212,6 +230,43 @@ export default function GrowthScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
+        {/* 记录按钮（2026-11-25）：图表上方一排三个，≥48dp；不论有没有数据都可见。
+            对应项目被软删时置灰并提示恢复入口（恢复后回到本页按钮恢复可点）。 */}
+        <View style={styles.addRow}>
+          {ADD_BUTTONS.map((btn) => {
+            const deleted = !liveTypeIds.includes(btn.typeId);
+            return (
+              <Pressable
+                key={btn.typeId}
+                testID={btn.testID}
+                disabled={deleted}
+                accessibilityRole="button"
+                accessibilityLabel={deleted ? `${btn.label}（项目已删除）` : btn.label}
+                onPress={() => router.push(`/record/${btn.typeId}`)}
+                style={[
+                  styles.addBtn,
+                  {
+                    backgroundColor: deleted ? tokens.sunken : tokens.surface,
+                    borderColor: tokens.border,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.addBtnText,
+                    { color: deleted ? tokens.textMuted : tokens.primaryText },
+                  ]}>
+                  {btn.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        {ADD_BUTTONS.some((btn) => !liveTypeIds.includes(btn.typeId)) && (
+          <Text testID="growth-add-deleted-hint" style={[styles.addHint, { color: tokens.textSecondary }]}>
+            测量项目已在『首页显示哪些项目』中删除，可在那里恢复。
+          </Text>
+        )}
+
         <View>
           {/* geometry 为 null 仅在性别/生日缺失时可能（上面已拦截），此处
               恒非空；条件渲染只为满足类型，不改变行为 */}
@@ -228,7 +283,7 @@ export default function GrowthScreen() {
           {indicatorPoints.length === 0 && (
             <View pointerEvents="none" style={styles.emptyOverlay}>
               <Text testID="growth-empty" style={[styles.emptyText, { color: tokens.textSecondary }]}>
-                还没有测量记录。去「全部活动」记录体重 / 身高 / 头围后，这里会画出宝宝的曲线。
+                还没有测量记录。点上面的按钮记一次身高或体重，这里就会画出宝宝的曲线。
               </Text>
             </View>
           )}
@@ -356,6 +411,31 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingBottom: spacing.xxl,
+  },
+  // 记录按钮（2026-11-25）：图表上方一排三格，每格 ≥48dp 高、整格可点
+  addRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+  },
+  addBtn: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addBtnText: {
+    fontSize: fontSize.md,
+    fontWeight: fontWeight.semibold,
+  },
+  addHint: {
+    marginTop: spacing.sm,
+    marginHorizontal: spacing.lg,
+    fontSize: fontSize.sm,
+    lineHeight: 18,
   },
   emptyOverlay: {
     position: 'absolute',
