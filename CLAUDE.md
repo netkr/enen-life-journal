@@ -81,6 +81,7 @@
 
 - 交付前审阅本次完整 diff，与既有未提交改动区分开。
 - 结论在前：改了什么、为什么、实际跑了哪些检查及结果、未验证项及原因与影响。引用准确路径。
+- **进度文档**：开工前先读根目录 `PROGRESS.md`，避免重复任务；每完成一项任务（含未提交的），由主 agent 更新 `PROGRESS.md` 后再向用户汇报。机器守卫：`scripts/check-progress.ts`（Stop hook 自动执行；手动运行 `node scripts/check-progress.ts`）。
 
 ## 7. 子代理回报格式（硬要求）
 

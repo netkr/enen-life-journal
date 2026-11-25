@@ -20,5 +20,17 @@
       "Read(./scripts/.local.env)",
       "Edit(./scripts/.local.env)"
     ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/check-progress.ts\" --hook"
+          }
+        ]
+      }
+    ]
   }
 }
