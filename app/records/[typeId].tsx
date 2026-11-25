@@ -15,8 +15,8 @@
  */
 
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ConfirmDialog } from '../../src/components/ConfirmDialog.tsx';
@@ -35,6 +35,7 @@ import {
   hasMore,
   recordSubLineText,
   recordValueText,
+  todayAndYesterdayKeys,
   TYPE_RECORDS_PAGE_SIZE,
 } from '../../src/logic/typeRecords.ts';
 import { resolveClockFormat, useAppStore } from '../../src/store/useAppStore.ts';
@@ -71,6 +72,10 @@ export default function TypeRecordsScreen() {
   // 长按待删的记录（null = 确认框关闭）；确认框是自绘 Modal（danger 按钮）
   const [pendingDelete, setPendingDelete] = useState<RecordRow | null>(null);
 
+  // 「今天 / 昨天」的基准时刻：页面一直开着跨零点、或 App 从后台回到前台时刷新，
+  // 否则昨天写的记录会一直标「今天」（2026-11-25 修）。
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
   const reload = useCallback(() => {
     if (typeId === undefined) return;
     try {
@@ -86,25 +91,23 @@ export default function TypeRecordsScreen() {
   useFocusEffect(
     useCallback(() => {
       reload();
+      setNowMs(Date.now());
     }, [reload]),
   );
 
-  const days = useMemo(() => groupRecordsByDay(records, offsetMinutes), [records]);
-  const todayKey = useMemo(
-    () => {
-      const d = new Date();
-      const pad = (n: number) => String(n).padStart(2, '0');
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    },
-    // 每次渲染重算一次代价可忽略；显式列 dependenclues 保持 lint 习惯
-    [],
-  );
-  const yesterdayKey = useMemo(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 1);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  // App 从后台回到前台不会触发 focus，用 AppState 补一次（卸载时移除监听）
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setNowMs(Date.now());
+    });
+    return () => sub.remove();
   }, []);
+
+  const days = useMemo(() => groupRecordsByDay(records, offsetMinutes), [records]);
+  const { todayKey, yesterdayKey } = useMemo(
+    () => todayAndYesterdayKeys(nowMs),
+    [nowMs],
+  );
 
   const goBack = () => {
     if (router.canDismiss()) router.back();

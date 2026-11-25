@@ -18,6 +18,31 @@ export const TYPE_RECORDS_PAGE_SIZE = 200;
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'] as const;
 
+/** 本地日期键 YYYY-MM-DD（跟随运行环境的本地时区） */
+function localDateKey(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * 当前时刻的「今天 / 昨天」日期键（本地时区，YYYY-MM-DD）。
+ *
+ * 供单项目记录页的小标题使用：页面一直开着跨过零点、或 App 从后台回到前台时，
+ * 用新的 nowMs 重算即可（2026-11-25 修：原来只在挂载时算一次，跨零点后标签是错的）。
+ *
+ * 昨天用日历减一天（setDate(-1)），**不是** nowMs - 86400000：夏令时切换日
+ * 一天只有 23 / 25 小时，减固定毫秒会跳过或重复某一天。
+ */
+export function todayAndYesterdayKeys(nowMs: number): {
+  todayKey: string;
+  yesterdayKey: string;
+} {
+  const today = new Date(nowMs);
+  const yesterday = new Date(nowMs);
+  yesterday.setDate(yesterday.getDate() - 1);
+  return { todayKey: localDateKey(today), yesterdayKey: localDateKey(yesterday) };
+}
+
 /** YYYY-MM-DD → 周几（「周一」…「周日」）；格式不合法返回 null */
 export function weekdayLabel(dateKey: string): string | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
