@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "ask": [
+      "Bash(git commit:*)",
+      "Bash(git push:*)",
+      "Bash(git tag:*)",
+      "Bash(gh release:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(git filter-branch:*)",
+      "Bash(git clean:*)",
+      "Bash(rm -rf:*)",
+      "Bash(rm -fr:*)"
+    ],
+    "deny": [
+      "Bash(./scripts/publish-release.sh:*)",
+      "Bash(scripts/publish-release.sh:*)",
+      "Bash(bash scripts/publish-release.sh:*)",
+      "Read(~/.config/enen-life-journal/**)",
+      "Edit(~/.config/enen-life-journal/**)",
+      "Read(./scripts/.local.env)",
+      "Edit(./scripts/.local.env)"
+    ]
+  }
+}

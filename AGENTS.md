@@ -43,9 +43,11 @@
 
 `DONE|BLOCKED` + 改了哪些文件 + 一句话行为 + 验证了什么及结果 + 技术偏差。
 
-## 项目特定（待填）
+## 项目特定
 
-- 项目是什么：
-- 构建 / 运行 / 测试命令：
-- 目录结构与代码约定：
-- 敏感文件（不要读 / 不要写）：
+- 项目是什么：恩恩日记（Enen Life Journal），纯本地离线的宝宝照护记录 Android App；Expo SDK 57 + React Native + expo-router + expo-sqlite + TypeScript；零网络权限。
+- 测试：`npm test`（node:test，测试在 `tests/`）；迁移脚本测试：`python3 scripts/test_migrate_babylife_xlsx.py`。
+- 类型检查：`npx tsc --noEmit`（即 `npm run typecheck`）。
+- 构建：`./scripts/build-android.sh`（会跑 tsc 与 expo prebuild，`android/` 由 prebuild 生成）；发布构建：`./scripts/build-release.sh <version>`。
+- 最小检查默认：改 TS 代码跑 `npx tsc --noEmit` + `npm test`；改迁移脚本跑对应 Python 测试；构建/真机冒烟（`scripts/smoke-android.sh`）仅在任务明确要求时跑。
+- 敏感文件（不要读 / 不要写）：`~/.config/enen-life-journal/`（签名 keystore 与密码）、`scripts/.local.env`；`scripts/publish-release.sh` 含不可逆操作，不得执行。
