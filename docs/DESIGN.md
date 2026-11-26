@@ -2,7 +2,7 @@
 
 > 本文按 `frontend-aesthetics` 技能第 4 步输出（token 提案表 + 验收清单），内容与代码一致、可复核。
 > 权威实现：`src/theme/tokens.ts`；对比度守卫：`tests/contrast.test.ts`；色彩角色守卫：`tests/themeRoles.test.ts`。
-> 最后核对：2026-11-25（第九轮：面向宝妈的易用性第一批——首页备份提醒条 / 「我的」列表行 / 关于页技术信息 / 生长曲线记录按钮，见 §6.14；第八轮为备忘 → 新增「备忘录」子项目，版式见 §6.13；第七轮为底栏「备忘」tab 与倒数日页，见 §6.12）。
+> 最后核对：2026-11-26（第十轮：备份与恢复页面向不熟悉手机的用户改版，见 §6.15；第九轮为易用性第一批，见 §6.14；第八轮为「备忘录」子项目，见 §6.13；第七轮为底栏「备忘」tab 与倒数日页，见 §6.12）。
 
 ## 1. 风格定位
 
@@ -96,11 +96,9 @@
 自上而下（PRD §4.3 已同步）：
 
 1. **头区**：hero 渐变（`hero.*`）+ 头像圆 56dp + 昵称 + 精确年龄；整块可点击进档案页。
-2. **备份提醒条**（`home-backup-reminder`，2026-11-25 新增）：头区正下方、进行中计时条之前；
-   仅在「有未软删记录且（从没导出 / 导出时间脏数据 / 距上次导出 ≥7 天）」时渲染（口径见
-   `src/logic/backupReminder.ts`，见 §6.14）。surface 底 + 发丝边框 + `radius.md`，
-   左 20px `cloud-upload-outline`（primaryText）+ 文案 14px semibold primaryText（「还没备份过，
-   点这里备份 ›」/「已 N 天没备份，点这里备份 ›」），整条可点进 `/data`；不改变头区布局高度。
+2. ~~**备份提醒条**（`home-backup-reminder`，2026-11-25 新增）~~ —— **2026-11-26 取消（用户真机反馈）**：
+   首页头区下方不再渲染任何备份提醒条，`src/logic/backupReminder.ts` 已删除；导出入口仍在
+   「我的 → 备份与恢复」。
 3. **进行中计时条**：仅有进行中记录时出现（`OngoingBar`，每秒刷新）。
 4. **今日概览卡**（`TodayOverview`，testID `home-overview`）：三等分，每栏 = 分类色小圆图标 + 大号数字 + 小标签。
    - 奶量（`overview-milk`）= 今天 `formula` + `breastmilk_bottle` 的 ml 合计（不含 water / pump / 亲喂）；
@@ -275,12 +273,18 @@
    + 说明 14px `textSecondary`（空串时不渲染）+ 两个等宽按钮。
 2. **按钮**：
    - 「取消」= 幽灵按钮：透明底 + 发丝 `border` 描边 + `textPrimary` 文字；
-   - 「删除」= `danger` 文字 + `danger` 发丝描边（幽灵危险按钮）。**不用** `tokens.primary`：
-     primary 是填充 / 图形色，文字语义一律 `danger`（`tests/themeRoles.test.ts` 守卫）。
+   - 确认按钮默认 `variant='danger'`：`danger` 文字 + `danger` 发丝描边（幽灵危险按钮）。
+     **不用** `tokens.primary`：primary 是填充 / 图形色，文字语义一律 `danger`
+     （`tests/themeRoles.test.ts` 守卫）。
+   - 2026-11-26 新增可选 `variant`（`'danger' | 'primary'`，默认 `'danger'`，配色集中在
+     `src/theme/confirmVariant.ts`，单测 `tests/confirmVariant.test.ts`）：`'primary'`
+     用于**非危险**确认（恢复备份）——主色填充按钮（`primary` 底 + `onPrimary` 文字，
+     与页面「立即备份」主按钮同款），不用红色。不传 variant 时外观与改版前完全一致。
    - 两者 `minHeight: 48`（Android 推荐热区）、`radius.xl`、`fontSize.lg` semibold。
 3. **交互**：系统返回键 = 取消（`onRequestClose`）；`visible=false` 时不渲染节点、不拦截触摸。
-4. **适用范围**：记录编辑页 `record-delete`、单项目列表长按删除、首页显示哪些项目页（原「项目管理」）删除项目。
-   **非删除类** Alert（如「已有进行中记录」「确认导入备份」）不动——它们不是危险确认。
+4. **适用范围**：记录编辑页 `record-delete`、单项目列表长按删除、首页显示哪些项目页（原「项目管理」）删除项目，
+   以及备份与恢复页的恢复二次确认（`variant='primary'`，§6.15）。**非确认类** Alert
+   （如「已有进行中记录」）不动——它们没有「取消 / 确认」两个动作。
 5. **冒烟兼容**：`scripts/smoke-android.sh` 按 `text="删除这条记录？"` / `text="删除"` /
    `text="取消"` 定位，标题与按钮文案必须保持原文；按钮另有 testID
    `confirm-ok` / `confirm-cancel`，卡片 `confirm-dialog`。
@@ -375,8 +379,9 @@ all-activities / activity-types / search / data / settings / about / mine / prof
 2. **横条列表**（`countdown-row-<id>`）：surface 底 + 发丝边框 + `radius.xl`，最小高 72，
    左侧标题 16px semibold + 13px 日期行，右侧色块（`group.supplement.tint` 底、
    `radius.lg`、最小宽 68）= 20px bold `group.supplement.deep` 数字 + 12px「天」。
-   用户置顶项占了大卡时，内置派生项以同样的横条行（`countdown-row-derived`，
-   不可点 / 不可删）出现在列表最上方，不会因为置顶而看不到。
+   ~~用户置顶项占了大卡时，内置派生项以同样的横条行（`countdown-row-derived`）出现在列表最上方~~
+   —— **2026-11-26 取消内置派生项**：不再有 `countdown-row-derived`；大卡只来自用户置顶项，
+   没有置顶项时不显示大卡。没有任何条目时显示 13px `textMuted` 空状态（`countdown-empty`）。
 3. **新增 / 编辑页**：标题输入框与日期框沿用 `radius.md` + 发丝边框 + 最小高 44；
    两个开关行用 surface 卡片 + `Switch`（轨道 `sunken` / `primary`，拇指 `onPrimary`）；
    保存按钮 primary 填充 + onPrimary 文字；删除是 `danger` 文字的整行按钮，
@@ -406,7 +411,8 @@ all-activities / activity-types / search / data / settings / about / mine / prof
 2. **卡片**（`note-row-<id>`）：surface 底 + 发丝边框 + `radius.xl`，最小高 72，
    内边距 16 / 12。第一行显示标题 16px semibold `textPrimary` 单行；第二行预览 13px
    `textSecondary` 单行（没有预览时不渲染）；右下角最后修改时间 12px `textMuted`、
-   `tabular-nums`，右对齐（今天 `HH:mm`，其他 `M-D HH:mm`）。
+   `tabular-nums`，右对齐（一律完整日期 + 时间 `YYYY-MM-DD HH:mm`，2026-11-26 改
+   （用户真机反馈），钟点遵守 12 / 24 小时设置）。
 3. **新增按钮**：右下角圆形 FAB 56dp，`group.supplement.tint` 底 + 发丝边框 +
    24px `group.supplement.deep` 的「＋」，离底 `insets.bottom + spacing.xl`（撤销条
    出现时上移一条，避免遮挡），列表内容底部留出空白避免最后一张卡被挡住。
@@ -439,17 +445,11 @@ all-activities / activity-types / search / data / settings / about / mine / prof
 本轮不改配色、不新增 token，只重排入口、改名与补直达按钮；`tests/contrast.test.ts`
 的配对集合与配对数不变。
 
-**1. 首页备份提醒条**（`home-backup-reminder`，对应 `app/(tabs)/index.tsx`）
+**1. ~~首页备份提醒条~~（`home-backup-reminder`，对应 `app/(tabs)/index.tsx`）—— 2026-11-26 取消（用户真机反馈）**
 
-- 位置：头区正下方、进行中计时条之前；**不改头区布局高度**（`home-hero` bounds 不变）。
-- 样式：surface 底 + 发丝边框 + `radius.md`，`minHeight: 48`、横向 `marginHorizontal: lg`、
-  `marginTop: lg`、`paddingHorizontal: md`、`paddingVertical: sm`；左 20px
-  `cloud-upload-outline`（`primaryText`）+ 文案 14px semibold `primaryText`（整条可点，不拦截下层）。
-- 文案与判定：唯一权威 `src/logic/backupReminder.ts`（数据页提醒条也调它）——
-  0 条记录不显示；从没导出 / 导出时间脏数据 →「还没备份过，点这里备份 ›」；
-  距上次导出 ≥7 天 →「已 N 天没备份，点这里备份 ›」；<7 天或未来时间不显示。
-  每次页面聚焦重算。数据页（`/data`，标题「备份与恢复」，原「数据（导出 / 导入）」）顶部的
-  提醒条 `backup-reminder` 同一口径，文案是「…建议现在导出一份完整备份」。
+- 首页不再渲染备份提醒条，数据页（`/data`，标题「备份与恢复」）顶部的 `backup-reminder`
+  提醒条也一并去掉；`src/logic/backupReminder.ts` 与 `tests/backupReminder.test.ts` 已删除。
+- 导出 / 导入功能不变；导出时照常写 `settings.lastExportAt`（既有数据保留）。
 
 **2. 「我的」页改成列表行**（对应 `app/(tabs)/mine.tsx`）
 
@@ -499,6 +499,52 @@ all-activities / activity-types / search / data / settings / about / mine / prof
 **约束**：只使用既有 token，没有新增色值；不加插画 / 阴影 / 渐变 / 动效；
 触控热区：列表行与记录按钮最小高 56 / 48dp，返回键仍用 `hitSlop` 补偿。
 
+## 6.15 备份与恢复页改版（2026-11-26，用户需求：面向不熟悉手机的用户）
+
+**背景**：原数据页是技术风格（「导出完整备份（JSON）」「按 id 合并：已存在的记录会被备份中的版本覆盖」「当前数据库文件 xx KB」），
+目标用户（宝妈、老人）看不懂。**功能逻辑不变**（`buildBackup` / `parseBackup` / `restoreBackup` / CSV 与
+「按 id 合并、不删除现有数据」的语义），只改界面与文案。对应 `app/data.tsx`。
+
+**结构**（标题仍「备份与恢复」，页面自绘头部与 §6.9 的顶栏策略不变）：
+
+1. **卡片一「备份全部数据」**（surface 底 + 发丝边框 + `radius.xl`，内边距 16、间距 12）：
+   - 卡片标题 18px semibold `textPrimary`；说明 14px `textSecondary`；
+     2026-11-26：卡片标题前加 MaterialCommunityIcons 图标（22px `primaryText`，
+     与「我的」页列表图标同款；不用 emoji）：备份 `cloud-upload-outline`、
+     恢复 `backup-restore`、导出表格 `file-table-outline`；
+   - 一行中性信息（`last-backup`）13px `textSecondary`：「上次备份：今天 / N 天前 / 还没有备份过」，
+     由 `src/logic/backupStatus.ts` 的 `lastBackupLabel` 计算（本地自然日口径；脏数据 / 未来时间
+     按「还没有备份过」）；**不加警告色、不出现催促语**（它不是提醒）；
+   - 大按钮「立即备份」（`export-json`，primary 填充 + `onPrimary` 文字，最小高 52，`radius.md`）；
+   - 结果（`export-json-result`）只显示「备份好了 ✓」，条数放在 `accessibilityLabel`
+     「备份好了，共 N 条记录」（读屏可读）；冒烟 `scripts/smoke-android.sh` 的 [11e] 从
+     content-desc 读出 N，仍断言 N == 库中条数（不弱化原来的数量核对）。
+2. **卡片二「从备份恢复」**：同款卡片；说明 + 按钮「选择备份文件」（`import-json`）。
+   确认框是自绘 `ConfirmDialog`（§6.8，2026-11-26 由系统 `Alert` 换掉：系统按钮是青绿色，
+   和 App 配色不一致），`variant='primary'`（恢复不是危险操作，用主色不用红）：
+   标题「确认恢复数据？」（`confirm-title`），
+   正文（`confirm-message`）列出备份 / 手机两侧的记录、倒数日、备忘录条数 + 「相同的记录会用备份里的版本，
+   手机上其他记录都会保留，不会删除任何数据。」，按钮「取消」「确认恢复」（`confirm-cancel` / `confirm-ok`）。
+   结果（`import-result`）「恢复好了 ✓ 新加入 N 条，更新 M 条」，跳过 0 条时不提、
+   不为 0 时用大白话解释（"它们的记录类型在手机上找不到"）；校验失败（`import-error`）
+   先给一句「这个文件不是本 App 的备份，或者已经损坏，无法恢复。」，下面
+   `import-error-detail` 用 12px 小字保留逐条错误，方便排查。
+3. **底部「更多」**（`data-more-toggle`，默认收起；surface 底 + 发丝边框 + `radius.md`，整行可点）：
+   展开后卡片标题「导出表格（用电脑查看）」+ 说明 + 按钮「导出表格」（`export-csv`）+
+   结果 `export-csv-result`（大白话，保留文件个数与 KB）。
+4. **「当前数据库文件 xx KB」**从本页移除，数字挪到关于页技术信息最底部
+   （`db-file-size`，12px `textMuted`，与其余技术行同款），只给排查问题用；
+   冒烟未依赖该文本（改版前已核查）。
+5. **约束**：只使用既有 token（bg / surface / border / textPrimary / textSecondary /
+   textMuted / danger / primary 填充 / onPrimary），**没有新增色值**，
+   `tests/contrast.test.ts` 的配对数不变；不加插画 / 阴影 / 渐变 / 动效；卡片只有一层。
+6. **冒烟兼容**：`export-json` / `export-csv` / `import-json` / `export-json-result` /
+   `export-csv-result` / `import-result` / `import-error` testID 全部保留；新增
+   `data-more-toggle`（导出表格前先点开）、`last-backup`；确认按钮文字改为「确认恢复」，
+   恢复确认改用自绘 ConfirmDialog：冒烟按 testID `confirm-ok` 点确认，并先断言
+   `confirm-title` 含「确认恢复数据」、`confirm-message` 含「不会删除任何数据」与两侧条数；
+   结果断言改为「新加入 2 条」（仍核对数字 2）。
+
 ## 7. 本次不做
 
 - 不换品牌色（primary #C33F58 与色相不动），不加新色相（danger 是语义色，非品牌调整）。
@@ -529,15 +575,21 @@ all-activities / activity-types / search / data / settings / about / mine / prof
     （`tests/contrast.test.ts` 配对数不变）；离线预览 `smoke-out/avatar-preview-{boy,girl,none}.png`；
     首页 `hero-avatar` 的无障碍文案为「男宝头像 / 女宝头像 / 宝宝头像」。
 14. 备忘 / 倒数日版式与计数 —— `npm test`（`tests/countdown.test.ts`：日期差 / 闰年 / 跨年 /
-    今天 / 未来 / 本地自然日 / 标题校验 / 派生项，每条校验都配负例）；数据库与备份契约见
-    `tests/countdownDb.test.ts`（旧备份缺 `countdowns` 仍可导入）与 `tests/migrations.test.ts`
-    （v1→v2 升级不动旧数据）；模拟器冒烟新增备忘 tab → 倒数日 → 新增一条。
-15. 备份提醒口径（0 条不显示 / 从没导出 / 脏数据 / ≥7 天 / <7 天 / 时钟回拨）——
-    `npm test`（`tests/backupReminder.test.ts`，每条规则都配负例）；首页与数据页共用同一份
-    `src/logic/backupReminder.ts`，不各写一套判断。
+    今天 / 未来 / 本地自然日 / 标题校验 / 置顶大卡 / 空态摘要，每条校验都配负例；
+    2026-11-26 取消内置派生项后，无置顶项不回落到出生项、空列表摘要为 null 各有测试）；
+    数据库与备份契约见 `tests/countdownDb.test.ts`（旧备份缺 `countdowns` 仍可导入）与
+    `tests/migrations.test.ts`（v1→v2 升级不动旧数据）；模拟器冒烟断言新建前是空状态
+    （不出现「出生第」）→ 新增一条 → 备忘摘要显示新条目。
+15. ~~备份提醒口径~~ —— **2026-11-26 取消（用户真机反馈）**：首页与数据页的提醒条都已去掉，
+    `src/logic/backupReminder.ts` 与 `tests/backupReminder.test.ts` 删除；`settings.lastExportAt`
+    仍照常写入（数据保留）。
 16. 易用性第一批（§6.14）版式 —— 「我的」列表行最小高 56dp、图标 + 文字 + `chevron-right`，
     不再用红色居中文字当入口；生长曲线记录按钮最小高 48dp、项目被删时置灰并提示；
     技术信息只在关于页最底部；首页底部入口名为「更多记录项目 / 历史记录」。
     机器守卫：`scripts/smoke-android.sh` 的 `[7]` / `[11e3]` 改为经「我的 → 关于」读取
     `db-user-version` / `db-record-count`（断言数值不变），并新增 `mine-profile-link` 与
     关于页 `db-user-version` 的存在性断言。
+17. 备份与恢复页文案与「上次备份」口径 —— `npm test`（`tests/backupStatus.test.ts`：
+    今天 / 1 天前 / N 天前 / 没备份 / 脏数据 / 未来时间，以及恢复确认与结果文案的负例）；
+    模拟器冒烟 [11e] 断言导出结果 content-desc 的条数 == 库中条数、导出后 `last-backup`
+    为「今天」、展开「更多」后导出表格文件数 >= 23、恢复结果「新加入 2 条」。

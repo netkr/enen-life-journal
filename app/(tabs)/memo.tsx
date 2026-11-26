@@ -25,7 +25,6 @@ import {
   type CountdownItem,
 } from '../../src/logic/countdown.ts';
 import { memoNoteSummary, type NoteItem } from '../../src/logic/note.ts';
-import { useAppStore } from '../../src/store/useAppStore.ts';
 import { fontSize, fontWeight, radius, spacing } from '../../src/theme/tokens.ts';
 import { useTokens } from '../../src/theme/useTokens.ts';
 
@@ -87,7 +86,6 @@ function toNoteItem(row: ReturnType<typeof listNotes>[number]): NoteItem {
 export default function MemoScreen() {
   const { tokens } = useTokens();
   const insets = useSafeAreaInsets();
-  const baby = useAppStore((s) => s.baby);
   const [countdowns, setCountdowns] = useState<CountdownItem[]>([]);
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -109,12 +107,7 @@ export default function MemoScreen() {
   const today = countdownToday(Date.now(), offsetMinutes);
   const countdownSummary =
     error === null
-      ? memoCountdownSummary({
-          items: countdowns,
-          babyName: baby?.name ?? null,
-          birthdayDate: baby?.birthdayDate ?? null,
-          today,
-        })
+      ? memoCountdownSummary({ items: countdowns, today })
       : null;
   const notesSummary = error === null ? memoNoteSummary(notes) : null;
 

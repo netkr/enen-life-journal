@@ -24,7 +24,7 @@
 # non-zero), exports all-type CSVs as a zip (>= 23 files asserted, the fixed
 # all-types output), and imports a SYNTHETIC 2-record backup pushed to
 # /sdcard/Download (never real data): DocumentsUI is driven by dump-parsed taps
-# (file row + the merge-semantics Alert) and 新增 2 条 is asserted; if the
+# (file row + the restore confirm Alert) and 新加入 2 条 is asserted; if the
 # system picker cannot be driven reliably the script falls back to asserting
 # the picker opened and says so in the PASS line. After the import the home tab
 # is revisited to assert ongoing-bar is ABSENT ([11e2]): an imported record
@@ -56,10 +56,12 @@
 #
 # 2026-11-24 additions: the tab bar gains a middle 备忘 tab (content-desc suffix
 # `, 备忘`; the existing `, 首页` / `, 我的` suffix anchors are unchanged), which
-# opens the memo page -> 倒数日. [11k] asserts the built-in derived item
-# 「<baby>出生第 N 天」 with N = (device local today - onboarding birthday) + 1,
-# then adds one countdown through the year/month/day wheel (target = today + 10),
-# asserts its row shows 10 天, and returns to the home tab. Status-bar guards are
+# opens the memo page -> 倒数日. [11k] asserts the EMPTY state before adding
+# (2026-11-26: the built-in derived item 「<baby>出生第 N 天」 was removed, so no
+# 出生第 text may appear and countdown-hero / countdown-row-derived must be
+# absent on a pm-cleared emulator), then adds one countdown through the
+# year/month/day wheel (target = today + 10), asserts its row shows 10 天, and
+# asserts the memo summary line now shows the new title. Status-bar guards are
 # added for the memo / countdown / countdown-edit screens. Only assertions are
 # added; none of the earlier steps are relaxed.
 #
@@ -121,6 +123,9 @@ serial="${1:-emulator-5554}"
 package="com.luxn.enenlifejournal"
 APK="$PROJECT_DIR/android/app/build/outputs/apk/release/app-release.apk"
 OUT_DIR="$PROJECT_DIR/smoke-out"
+# 额外证据截图目录（可选）：默认与 OUT_DIR 相同；需要把截图放到别处时用
+# SHOT_DIR=... ./scripts/smoke-android.sh 覆盖，不改变默认行为。
+SHOT_DIR="${SHOT_DIR:-$OUT_DIR}"
 DEVICE_XML="/sdcard/enen-smoke.xml"
 
 if [ ! -f "$APK" ]; then
@@ -132,7 +137,7 @@ if ! "$adb_bin" -s "$serial" get-state >/dev/null 2>&1; then
   exit 1
 fi
 
-mkdir -p "$OUT_DIR"
+mkdir -p "$OUT_DIR" "$SHOT_DIR"
 
 fail_reason=""
 
@@ -391,6 +396,15 @@ text_of_testid_flat() {
   flat="$(printf '%s' "$ui_xml" | tr '\n' ' ')"
   node="$(printf '%s\n' "$flat" | sed 's/></>\n</g' | grep "resource-id=\"$1\"" | head -1)"
   sed -E -n 's/.* text="([^"]*)".*/\1/p' <<<"$node"
+}
+
+# content-desc of a testID's node in the CURRENT $ui_xml (RN accessibilityLabel);
+# empty string when the node is missing or has no label. 2026-11-26 数据页改版：
+# 备份结果行只显示「备份好了 ✓」，条数放进 accessibilityLabel，冒烟从这里读 N。
+content_desc_of_testid() {
+  local node
+  node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep "resource-id=\"$1\"" | head -1)"
+  sed -E -n 's/.* content-desc="([^"]*)".*/\1/p' <<<"$node"
 }
 
 # fresh uiautomator dump into $ui_xml (retry once, same strategy as [5/13])
@@ -2306,13 +2320,25 @@ if ! assert_testid_exists "$ui_xml" data-screen; then
 fi
 echo "      data-screen present: OK"
 
-# status-bar guard: data page (reminder bar + two cards, at rest)
+# status-bar guard: data page (two big cards + collapsed 更多, at rest)
 if ! assert_no_clickable_in_status_bar "data"; then
   dump_fail_summary "$ui_xml"
   exit 1
 fi
 
+# Visual evidence 1/4: the data page at rest (two icon-titled cards + collapsed 更多)
+shot_data_light="$SHOT_DIR/data-v2-light.png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-data-light.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-data-light.png "$shot_data_light" >/dev/null
+echo "      data page evidence (light, at rest): $shot_data_light"
+# 深色截图的亮度基线：同一块无内容空白条（左侧内边距区，卡片从 x≈48px 起）
+raw_data_light="$OUT_DIR/data-light-pixel-$(date +%Y%m%d-%H%M%S).raw"
+"$adb_bin" -s "$serial" exec-out screencap > "$raw_data_light"
+
 # --- export JSON: the result number must equal the DB record count ---
+# 2026-11-26 数据页改版：结果行只显示「备份好了 ✓」，条数改放在
+# accessibilityLabel（content-desc「备份好了，共 N 条记录」）里。原先
+# 「导出条数 == 库中条数」的核对保持等价（从 content-desc 读 N），不弱化。
 tap_testid_or_fail export-json || exit 1
 sleep 3
 dismiss_share_sheet_if_up export-json-result
@@ -2320,9 +2346,15 @@ if ! fresh_dump; then
   exit 1
 fi
 json_result_text="$(text_of_testid export-json-result || true)"
-json_n="$(sed -E -n 's/^已生成备份：([0-9]+) 条记录.*/\1/p' <<<"$json_result_text")"
+json_result_desc="$(content_desc_of_testid export-json-result || true)"
+json_n="$(sed -E -n 's/^备份好了，共 ([0-9]+) 条记录$/\1/p' <<<"$json_result_desc")"
 if [ -z "$json_n" ]; then
-  echo "FAIL: export-json-result '$json_result_text' does not match 已生成备份：N 条记录 · X KB" >&2
+  echo "FAIL: export-json-result content-desc '$json_result_desc' does not match 备份好了，共 N 条记录 (text: '$json_result_text')" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! grep -qF '备份好了' <<<"$json_result_text"; then
+  echo "FAIL: export-json-result text '$json_result_text' does not show 备份好了 ✓" >&2
   dump_fail_summary "$ui_xml"
   exit 1
 fi
@@ -2331,19 +2363,48 @@ if [ "$json_n" -ne "$expected_export_records" ]; then
   dump_fail_summary "$ui_xml"
   exit 1
 fi
-echo "      export-json-result '$json_result_text' == mine base($mine_record_base)+3: OK"
+echo "      export-json-result '$json_result_text' / '$json_result_desc' == mine base($mine_record_base)+3: OK"
+
+# 「上次备份」信息行：导出成功后必须立刻刷新为「今天」（只是一行中性信息，
+# 不是提醒；这里只核对它真的读到了刚写入的 lastExportAt）
+last_backup_text="$(text_of_testid last-backup || true)"
+if ! grep -qF '上次备份：今天' <<<"$last_backup_text"; then
+  echo "FAIL: last-backup '$last_backup_text' does not show 上次备份：今天 after export" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      last-backup '$last_backup_text' refreshed after export: OK"
 
 # --- export CSV: fixed all-types output, one file per type (23 seeded types) ---
-tap_testid_or_fail export-csv || exit 1
+# 2026-11-26 改版：CSV 收进默认收起的「更多」，先展开再导出；结果文案改成
+# 大白话，文件个数照旧保留并断言 >= 23。
+more_coords="$(scroll_until_visible data-more-toggle)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r more_x more_y <<<"$more_coords"
+echo "      expanding 更多 (data-more-toggle) at ($more_x, $more_y) ..."
+"$adb_bin" -s "$serial" shell input tap "$more_x" "$more_y"
+sleep 1
+if ! fresh_dump; then
+  exit 1
+fi
+csv_coords="$(scroll_until_visible export-csv)" || { dump_fail_summary "$ui_xml"; exit 1; }
+# Visual evidence 2/4: 更多 expanded (icon-titled 导出表格 card + its button)
+shot_data_more="$SHOT_DIR/data-v2-more.png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-data-more.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-data-more.png "$shot_data_more" >/dev/null
+echo "      data page evidence (更多 expanded): $shot_data_more"
+read -r csv_x csv_y <<<"$csv_coords"
+echo "      tapping export-csv at ($csv_x, $csv_y) ..."
+"$adb_bin" -s "$serial" shell input tap "$csv_x" "$csv_y"
 sleep 3
 dismiss_share_sheet_if_up export-csv-result
 if ! fresh_dump; then
   exit 1
 fi
+scroll_until_visible export-csv-result >/dev/null || true
 csv_result_text="$(text_of_testid export-csv-result || true)"
-csv_n="$(sed -E -n 's/^已生成 CSV：([0-9]+) 个文件.*/\1/p' <<<"$csv_result_text")"
+csv_n="$(sed -E -n 's/^表格导出好了 ✓ 共 ([0-9]+) 个文件.*/\1/p' <<<"$csv_result_text")"
 if [ -z "$csv_n" ]; then
-  echo "FAIL: export-csv-result '$csv_result_text' does not match 已生成 CSV：N 个文件 · X KB" >&2
+  echo "FAIL: export-csv-result '$csv_result_text' does not match 表格导出好了 ✓ 共 N 个文件" >&2
   dump_fail_summary "$ui_xml"
   exit 1
 fi
@@ -2354,9 +2415,19 @@ if [ "$csv_n" -lt 23 ]; then
 fi
 echo "      export-csv-result '$csv_result_text' ($csv_n >= 23): OK"
 
+# 下一步要回到页面上方点「选择备份文件」：先向下拖回顶部（数据页无下拉刷新，
+# 拖到顶部不会触发别的操作），避免上一步展开「更多」后内容超出一屏。
+"$adb_bin" -s "$serial" shell input swipe $((screen_w / 2)) $((screen_h / 4)) $((screen_w / 2)) $(( (screen_h * 3) / 4 )) 300
+sleep 1
+"$adb_bin" -s "$serial" shell input swipe $((screen_w / 2)) $((screen_h / 4)) $((screen_w / 2)) $(( (screen_h * 3) / 4 )) 300
+sleep 1
+if ! fresh_dump; then
+  exit 1
+fi
+
 # --- import JSON: push a SYNTHETIC minimal valid 2-record backup (never real
 # data from migration-out/), open the picker via import-json, drive DocumentsUI
-# with dump-parsed taps, confirm the merge-semantics Alert, assert 新增 2 条.
+# with dump-parsed taps, confirm the restore Alert, assert 新加入 2 条.
 # endedAt MUST equal startedAt (instant events, the app's own invariant for
 # non-duration types): M5a run 1 measured that endedAt:null records become
 # "ongoing" after the import, and the home ongoing bar's per-second ticking
@@ -2457,33 +2528,66 @@ done
 
 if [ "$picked_file" -eq 1 ]; then
   # The picker resolves -> the app copies/reads the file -> strict parse passes
-  # -> the merge-semantics Alert (native dialog) must be up with 确认导入.
+  # -> the restore confirm DIALOG must be up. 2026-11-26: the confirm is no
+  # longer a system Alert but the app-drawn ConfirmDialog (variant='primary'),
+  # so it is located by testID confirm-ok (not by the system button text) and
+  # the dialog text is asserted first: title 确认恢复数据 + the 不会删除任何数据
+  # promise (the confirm body lists both sides' counts; 新加入 2 条 after the tap
+  # still proves the counts).
   sleep 4
   if ! fresh_dump; then
     exit 1
   fi
-  confirm_line="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -F 'text="确认导入"' | head -1 || true)"
-  if [ -z "$confirm_line" ]; then
-    echo "FAIL: merge-confirm Alert (确认导入) not found in the dump after picking the file" >&2
+  if ! assert_testid_exists "$ui_xml" confirm-dialog; then
+    echo "FAIL: restore-confirm dialog (confirm-dialog) not found in the dump after picking the file" >&2
     dump_fail_summary "$ui_xml"
     exit 1
   fi
-  confirm_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$confirm_line")"
-  read -r cx1 cy1 cx2 cy2 <<<"$confirm_bounds"
-  confirm_x=$(( (cx1 + cx2) / 2 ))
-  confirm_y=$(( (cy1 + cy2) / 2 ))
-  echo "      tapping 确认导入 at ($confirm_x, $confirm_y) ..."
+  if ! assert_testid_text "$ui_xml" confirm-title 确认恢复数据; then
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  confirm_message="$(text_of_testid_flat confirm-message || true)"
+  if [ -z "$confirm_message" ] || ! grep -qF '不会删除任何数据' <<<"$confirm_message"; then
+    echo "FAIL: restore-confirm message is '$confirm_message', expected it to contain 不会删除任何数据" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  # 两侧条数都要如实列出（备份里 2 条记录；手机上条数 = 导入前的库中条数）
+  if ! grep -qF '备份里有 2 条记录' <<<"$confirm_message"; then
+    echo "FAIL: restore-confirm message '$confirm_message' does not list 备份里有 2 条记录" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  if ! grep -qF "手机上现在有 $expected_export_records 条记录" <<<"$confirm_message"; then
+    echo "FAIL: restore-confirm message '$confirm_message' does not list 手机上现在有 $expected_export_records 条记录" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  echo "      restore-confirm dialog: title 确认恢复数据 + 不会删除任何数据 + both-side counts: OK"
+  shot_confirm="$SHOT_DIR/data-v2-confirm.png"
+  "$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-data-confirm.png
+  "$adb_bin" -s "$serial" pull /sdcard/enen-smoke-data-confirm.png "$shot_confirm" >/dev/null
+  echo "      restore-confirm evidence: $shot_confirm"
+  confirm_bounds="$(center_of "$ui_xml" confirm-ok)" || { dump_fail_summary "$ui_xml"; exit 1; }
+  read -r confirm_x confirm_y <<<"$confirm_bounds"
+  echo "      tapping confirm-ok (确认恢复) at ($confirm_x, $confirm_y) ..."
   "$adb_bin" -s "$serial" shell input tap "$confirm_x" "$confirm_y"
   sleep 3
   if ! fresh_dump; then
     exit 1
   fi
-  if ! assert_testid_text "$ui_xml" import-result "新增 2 条"; then
+  if has_testid confirm-dialog; then
+    echo "FAIL: confirm-dialog is still up after tapping confirm-ok" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  if ! assert_testid_text "$ui_xml" import-result "新加入 2 条"; then
     dump_fail_summary "$ui_xml"
     exit 1
   fi
   import_automated=1
-  echo "      import-result contains 新增 2 条 (synthetic backup merged by id): OK"
+  echo "      import-result contains 新加入 2 条 (synthetic backup merged by id): OK"
 elif [ "$picker_open" -eq 1 ]; then
   # Task-specified fallback: the system picker cannot be driven reliably on this
   # image. The picker WAS opened (DocumentsUI package seen in the dump above) —
@@ -2499,14 +2603,155 @@ else
   exit 1
 fi
 
-# Visual evidence: the data page with all three buttons and the result numbers.
+# Visual evidence 3/4: the data page after the import (result lines on screen).
 shot_data="$OUT_DIR/data-page-$(date +%Y%m%d-%H%M%S).png"
 "$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-data.png
 "$adb_bin" -s "$serial" pull /sdcard/enen-smoke-data.png "$shot_data" >/dev/null
 echo "      data page evidence: $shot_data"
 
+# Visual evidence 4/4: the SAME data page in dark mode, then back to light.
+# The theme switch is the real user setting (mine -> settings -> theme-dark /
+# theme-light), not `cmd uimode night`, so the app's own palette is what gets
+# captured. The dark screenshot is taken with 更多 still expanded (the icon
+# colors of all three card titles must stay legible); theme-light restores the
+# setting before the run continues.
+tap_testid_or_fail data-back || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 我的"' | head -1 || true)"
+if [ -z "$mine_node" ]; then
+  echo "FAIL: 我的 tab node not found for the dark-mode data screenshot" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+mine_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$mine_node")"
+read -r mk_x1 mk_y1 mk_x2 mk_y2 <<<"$mine_bounds"
+"$adb_bin" -s "$serial" shell input tap $(( (mk_x1 + mk_x2) / 2 )) $(( (mk_y1 + mk_y2) / 2 ))
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+tap_testid_or_fail mine-settings-link || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+tap_testid theme-dark
+sleep 1
+tap_testid_or_fail settings-back || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" mine-data-link; then
+  echo "FAIL: settings-back did not return to the mine tab (mine-data-link missing)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+tap_testid_or_fail mine-data-link || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" data-screen; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+# 展开「更多」，让三张卡片的标题图标同屏（深色下都要看得清）
+more_coords="$(scroll_until_visible data-more-toggle)" || { dump_fail_summary "$ui_xml"; exit 1; }
+read -r more_x more_y <<<"$more_coords"
+"$adb_bin" -s "$serial" shell input tap "$more_x" "$more_y"
+sleep 1
+if ! fresh_dump; then
+  exit 1
+fi
+scroll_until_visible export-csv >/dev/null || true
+shot_data_dark="$SHOT_DIR/data-v2-dark.png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-data-dark.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-data-dark.png "$shot_data_dark" >/dev/null
+echo "      data page evidence (dark, 更多 expanded): $shot_data_dark"
+# 证明截图确实是深色（不是主题没切成功）：同一块左侧空白条的亮度必须明显下降。
+# 区域口径与 [11f] 相同：卡片左内边距区（x=8..40），避开状态栏与手势区。
+data_inset="$(parse_status_inset)"
+case "$data_inset" in
+  ''|*[!0-9]*) data_inset=0 ;;
+esac
+dm_x1=8
+dm_x2=40
+dm_y1=$((data_inset + 120))
+dm_y2=$((screen_h - 120))
+raw_data_dark="$OUT_DIR/data-dark-pixel-$(date +%Y%m%d-%H%M%S).raw"
+"$adb_bin" -s "$serial" exec-out screencap > "$raw_data_dark"
+lum_data_light="$(mean_lum "$raw_data_light" "$dm_x1" "$dm_y1" "$dm_x2" "$dm_y2")" || {
+  echo "FAIL: mean_lum aborted on the light data-page frame" >&2
+  exit 1
+}
+lum_data_dark="$(mean_lum "$raw_data_dark" "$dm_x1" "$dm_y1" "$dm_x2" "$dm_y2")" || {
+  echo "FAIL: mean_lum aborted on the dark data-page frame" >&2
+  exit 1
+}
+echo "      data-page background luminance: light=$lum_data_light dark=$lum_data_dark"
+if ! awk -v d="$lum_data_dark" -v l="$lum_data_light" 'BEGIN{exit !(d < l * 0.35 && d < 0.30)}'; then
+  echo "FAIL: theme-dark did not reach the data page: luminance $lum_data_dark is not clearly below the light baseline $lum_data_light (need < 0.35x and < 0.30 abs)" >&2
+  exit 1
+fi
+echo "      data page in dark mode (luminance $lum_data_dark << light $lum_data_light): OK"
+# 切回浅色（后续步骤沿用浅色主题；也是设置页切换的第二次回归）
+tap_testid_or_fail data-back || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 我的"' | head -1 || true)"
+if [ -z "$mine_node" ]; then
+  echo "FAIL: 我的 tab node not found after the dark screenshot" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+mine_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$mine_node")"
+read -r mk_x1 mk_y1 mk_x2 mk_y2 <<<"$mine_bounds"
+"$adb_bin" -s "$serial" shell input tap $(( (mk_x1 + mk_x2) / 2 )) $(( (mk_y1 + mk_y2) / 2 ))
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+tap_testid_or_fail mine-settings-link || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+tap_testid theme-light
+sleep 1
+tap_testid_or_fail settings-back || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" mine-data-link; then
+  echo "FAIL: theme-light did not restore the light palette (mine-data-link missing)" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      theme restored to light after the dark data screenshot: OK"
+
+# 回到数据页，后续 [11e2] 仍按「当前在 /data 上」的前提执行 data-back
+tap_testid_or_fail mine-data-link || exit 1
+sleep 2
+if ! fresh_dump; then
+  exit 1
+fi
+if ! assert_testid_exists "$ui_xml" data-screen; then
+  echo "FAIL: could not return to the data page after the dark screenshot" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      back on the data page after the dark screenshot: OK"
+
+
 if [ "$import_automated" -eq 1 ]; then
-  import_note="automated (import-result 新增 2 条 asserted)"
+  import_note="automated (import-result 新加入 2 条 asserted)"
 else
   import_note="picker NOT reliably automated - picker-open asserted, import correctness covered by tests/backup.test.ts"
 fi
@@ -3336,6 +3581,32 @@ shot_longpress="$OUT_DIR/edit-longpress-delete.png"
 "$adb_bin" -s "$serial" pull /sdcard/enen-smoke-longpress.png "$shot_longpress" >/dev/null
 echo "      long-press confirm evidence: $shot_longpress"
 
+# 删除确认框（danger variant）的固定证据：ConfirmDialog 新增 variant 后，
+# 默认 danger 的外观与 testID 必须不变（confirm-title / confirm-ok / confirm-cancel）。
+if ! assert_testid_exists "$ui_xml" confirm-dialog || \
+   ! assert_testid_exists "$ui_xml" confirm-ok || \
+   ! assert_testid_exists "$ui_xml" confirm-cancel; then
+  echo "FAIL: 删除确认框缺少 confirm-dialog / confirm-ok / confirm-cancel testID" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+# 按钮文案不变（按钮文字可能挂在子 Text 节点上，按全文匹配而非节点属性）
+if ! printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -qF 'text="删除"'; then
+  echo "FAIL: 删除确认框的确认按钮文案不是「删除」（variant 默认值被改动？）" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -qF 'text="取消"'; then
+  echo "FAIL: 删除确认框缺少「取消」按钮" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      delete confirm keeps confirm-dialog/confirm-ok(删除)/confirm-cancel: OK"
+shot_delete_confirm="$SHOT_DIR/delete-confirm-after.png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-delete-confirm.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-delete-confirm.png "$shot_delete_confirm" >/dev/null
+echo "      delete confirm evidence: $shot_delete_confirm"
+
 # 取消：列表与记录都不变
 cancel_line="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -F 'text="取消"' | head -1 || true)"
 cancel_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$cancel_line")"
@@ -3597,13 +3868,14 @@ if ! assert_testid_absent "$ui_xml" saved-bar; then
 fi
 echo "      saved-edit -> edit form, saved-bar dismissed: OK"
 
-# --- [11k/13] 备忘 tab + 倒数日（2026-11-24，只新增断言） ---
+# --- [11k/13] 备忘 tab + 倒数日（2026-11-24；2026-11-26 改为断言空状态） ---
 # 覆盖：底栏新增的「备忘」tab（content-desc 后缀锚定 `, 备忘`）→ 备忘页 → 倒数日页
-# → 内置派生项「出生第 N 天」的 N 与首启时设置的生日按**设备本地日期**一致
+# → **新建前是空状态**（2026-11-26 取消内置派生项「出生第 N 天」，不再出现「出生第」）
 # → 新增一条倒数日（年 / 月 / 日滚轮选目标日期）→ 断言出现在列表且天数正确
-# → 回首页。原 `, 首页` / `, 我的` 后缀锚定不受第三个 tab 影响（本步前后都在用）。
+# → 返回备忘页断言摘要行显示新条目标题 → 回首页。
+# 原 `, 首页` / `, 我的` 后缀锚定不受第三个 tab 影响（本步前后都在用）。
 # 本步新增的倒数日排在 [11e]/[11e3] 的记录计数断言之后，不改变任何既有期望值。
-echo "[11k/13] 备忘 tab -> 倒数日: 派生项出生第 N 天 + 新增一条 ..."
+echo "[11k/13] 备忘 tab -> 倒数日: 空状态 + 新增一条 ..."
 scroll_home_to_top || { dump_fail_summary "$ui_xml"; exit 1; }
 if ! assert_testid_exists "$ui_xml" home-hero; then
   dump_fail_summary "$ui_xml"
@@ -3642,25 +3914,28 @@ assert_no_clickable_in_status_bar "memo" || { dump_fail_summary "$ui_xml"; exit 
 echo "      memo page + title 备忘: OK"
 
 # 备忘页子项目摘要（在备忘页读，别等到进了倒数日页才读）
+# 2026-11-26 取消内置派生项：没有用户自建项时，摘要显示空态文案（不含「出生第」）
 memo_summary_text="$(text_of_testid memo-countdown-summary || true)"
 echo "      memo summary line: '${memo_summary_text:-<missing>}'"
+if [ -z "$memo_summary_text" ]; then
+  echo "FAIL: memo-countdown-summary 缺失（应显示空态文案）" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if grep -qF '出生第' <<<"$memo_summary_text"; then
+  echo "FAIL: memo-countdown-summary '$memo_summary_text' 仍含已取消的派生项文案「出生第」" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
 
-# 首启设置的生日（[6/13] 的 birthday_target）与**设备本地今天**，算派生项应有的天数
-# （出生当天算第 1 天：today - birthday + 1）。设备日期直接取自设备自身的 date，
+# **设备本地今天**（用于算新增条目的目标日期）。设备日期直接取自设备自身的 date，
 # 避免主机与模拟器时钟/时区不一致；日期差用纯日期算术（两端都按 UTC 读零点）。
 today_dev="$("$adb_bin" -s "$serial" shell date +%Y-%m-%d | tr -d '\r\n')"
 if ! [[ "$today_dev" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
   echo "FAIL: could not read the device local date (got '$today_dev')" >&2
   exit 1
 fi
-bday_epoch="$(TZ=UTC date -j -f '%Y-%m-%d' "$birthday_target" '+%s' 2>/dev/null || true)"
-today_epoch="$(TZ=UTC date -j -f '%Y-%m-%d' "$today_dev" '+%s' 2>/dev/null || true)"
-if [ -z "$bday_epoch" ] || [ -z "$today_epoch" ]; then
-  echo "FAIL: cannot parse dates for the derived-day assert (birthday='$birthday_target' today='$today_dev')" >&2
-  exit 1
-fi
-expected_hero_days=$(( (today_epoch - bday_epoch) / 86400 + 1 ))
-echo "      device today=$today_dev, onboarding birthday=$birthday_target -> 出生第 $expected_hero_days 天"
+echo "      device today=$today_dev"
 
 tap_testid_or_fail memo-countdown-link || exit 1
 sleep 2
@@ -3678,40 +3953,25 @@ if ! assert_testid_text "$ui_xml" countdown-title 倒数日; then
 fi
 assert_no_clickable_in_status_bar "countdown" || { dump_fail_summary "$ui_xml"; exit 1; }
 
-# 派生项「<宝宝名>出生第 N 天」：标题含「出生第」，数字与上面算出的 N 一致
-if [ "$onboarding_ran" -eq 1 ]; then
-  if ! assert_testid_exists "$ui_xml" countdown-hero; then
-    echo "FAIL: 倒数日页没有置顶大卡（派生项默认置顶）" >&2
+# 2026-11-26 取消内置派生项：新建前必须是空状态（不出现「出生第」，也没有大卡）
+# 只在模拟器上断言（pm clear 保证从空库开始）；真机可能已有用户自建条目。
+if [ "$device_kind" = "emulator" ]; then
+  if ! assert_testid_exists "$ui_xml" countdown-empty; then
+    echo "FAIL: 倒数日页新建前没有空状态（countdown-empty 缺失）" >&2
     dump_fail_summary "$ui_xml"
     exit 1
   fi
-  if ! assert_testid_text "$ui_xml" countdown-hero-title 出生第; then
+  assert_testid_absent "$ui_xml" countdown-hero || { dump_fail_summary "$ui_xml"; exit 1; }
+  assert_testid_absent "$ui_xml" countdown-row-derived || { dump_fail_summary "$ui_xml"; exit 1; }
+  countdown_empty_text="$(text_of_testid countdown-empty)"
+  if grep -qF '出生第' <<<"$countdown_empty_text"; then
+    echo "FAIL: 倒数日空状态文案 '$countdown_empty_text' 含已取消的派生项「出生第」" >&2
     dump_fail_summary "$ui_xml"
     exit 1
   fi
-  hero_days_text="$(text_of_testid countdown-hero-days)"
-  if [ "$hero_days_text" != "$expected_hero_days" ]; then
-    echo "FAIL: countdown-hero-days is '$hero_days_text', expected $expected_hero_days (device today $today_dev - birthday $birthday_target + 1)" >&2
-    dump_fail_summary "$ui_xml"
-    exit 1
-  fi
-  echo "      derived hero: 出生第 $hero_days_text 天 (matches birthday $birthday_target): OK"
-  # 备忘页的摘要行同样应显示派生项文案（只新增断言）
-  if ! grep -qF '出生第' <<<"$memo_summary_text"; then
-    echo "FAIL: memo-countdown-summary '$memo_summary_text' 不含派生项文案「出生第」" >&2
-    dump_fail_summary "$ui_xml"
-    exit 1
-  fi
+  echo "      countdown empty state (no 出生第): OK"
 else
-  # 物理设备：生日来自既有档案（不是本次首启设置的），只断言派生项存在与数字形状
-  echo "NOTE: 生日来自既有档案，跳过精确 N 断言（只断言派生项存在）"
-  assert_testid_exists "$ui_xml" countdown-hero || { dump_fail_summary "$ui_xml"; exit 1; }
-  hero_days_text="$(text_of_testid countdown-hero-days)"
-  if ! grep -qE '^[0-9]+$' <<<"$hero_days_text"; then
-    echo "FAIL: countdown-hero-days '$hero_days_text' is not a number" >&2
-    dump_fail_summary "$ui_xml"
-    exit 1
-  fi
+  echo "NOTE: 物理设备 -> 跳过「新建前为空状态」断言（可能已有用户自建条目）"
 fi
 
 # 证据截图：倒数日页（浅色 / 深色由 SMOKE_NIGHT 决定，命名带标记）
@@ -3807,6 +4067,14 @@ if ! assert_testid_exists "$ui_xml" memo-screen; then
   dump_fail_summary "$ui_xml"
   exit 1
 fi
+# 备忘页的摘要行应显示刚新增的条目（2026-11-26：不再有派生项，摘要来自用户条目）
+memo_summary_after="$(text_of_testid memo-countdown-summary || true)"
+if ! grep -qF 'Trip' <<<"$memo_summary_after"; then
+  echo "FAIL: 新增后 memo-countdown-summary '$memo_summary_after' 不含新条目标题 'Trip'" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      memo summary after add: '$memo_summary_after': OK"
 home_tab_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 首页"' | head -1 || true)"
 if [ -z "$home_tab_node" ]; then
   echo "FAIL: 首页 tab node not found after the countdown step" >&2
@@ -3828,7 +4096,7 @@ if ! assert_testid_exists "$ui_xml" home-hero; then
   dump_fail_summary "$ui_xml"
   exit 1
 fi
-countdown_note="countdown: derived hero $hero_days_text (birthday $birthday_target, device today $today_dev), new row '$row_title_text'=$row_days_text 天 (target $countdown_target), memo summary '${memo_summary_text:-<skipped>}'"
+countdown_note="countdown: empty-before-add ($memo_summary_text), new row '$row_title_text'=$row_days_text 天 (target $countdown_target, device today $today_dev), memo summary after add '$memo_summary_after'"
 echo "      $countdown_note"
 
 # --- [11l/13] 备忘 tab + 备忘录（2026-11-25，只新增断言） ---
@@ -4267,4 +4535,4 @@ if [ -n "$fail_reason" ]; then
   exit 1
 fi
 
-echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page/import/post-import-ongoing-bar-absent/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text)/search(entry->screen + initial guide + count '共 0 条' + zzzsmoke no-hit empty state + clear->guide + back)/vaccines(title+summary+disclaimer+source, $vaccine_row_count dose rows, back->home)/history-edit(card-open type-records-screen + $rec_row_count rows + long-press confirm + cancel + row->edit + timeline day-hint + growth-history-edit + saved-bar/saved-edit)/memo-countdown($countdown_note)/memo-notes($memo_notes_note) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete(confirm)/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, post-import mine re-read: $mine_guard_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, search: initial '$search_count_text' + guide + ASCII 'zzzsmoke' -> no-hit empty state, vaccines page: $vaccine_row_count dose rows visible, history-edit: type-records list $rec_row_count rows (long-press confirm 删除这条记录？ + cancel unchanged), saved-bar after 30 ml, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about/search/vaccines/memo/countdown/countdown-edit/notes), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / ${shot_search_init:-<none>} / ${shot_search_empty:-<none>} / $shot_vaccines / $shot_type_list / $shot_longpress / $shot_hint / $shot_growth_edit / $shot_saved / $shot"
+echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page(+more-toggle+last-backup)/import/post-import-ongoing-bar-absent/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text)/search(entry->screen + initial guide + count '共 0 条' + zzzsmoke no-hit empty state + clear->guide + back)/vaccines(title+summary+disclaimer+source, $vaccine_row_count dose rows, back->home)/history-edit(card-open type-records-screen + $rec_row_count rows + long-press confirm + cancel + row->edit + timeline day-hint + growth-history-edit + saved-bar/saved-edit)/memo-countdown($countdown_note)/memo-notes($memo_notes_note) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete(confirm)/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, post-import mine re-read: $mine_guard_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, search: initial '$search_count_text' + guide + ASCII 'zzzsmoke' -> no-hit empty state, vaccines page: $vaccine_row_count dose rows visible, history-edit: type-records list $rec_row_count rows (long-press confirm 删除这条记录？ + cancel unchanged), saved-bar after 30 ml, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about/search/vaccines/memo/countdown/countdown-edit/notes), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / ${shot_search_init:-<none>} / ${shot_search_empty:-<none>} / $shot_vaccines / $shot_type_list / $shot_longpress / $shot_hint / $shot_growth_edit / $shot_saved / $shot"

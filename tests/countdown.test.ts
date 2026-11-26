@@ -4,14 +4,11 @@ import assert from 'node:assert/strict';
 
 import {
   COUNTDOWN_TITLE_MAX,
-  DERIVED_BIRTHDAY_ID,
   countdownDateLabel,
-  countdownDerivedRow,
   countdownDays,
   countdownParts,
   countdownRows,
   countdownToday,
-  derivedBirthdayCountdown,
   isValidCountdownDate,
   memoCountdownSummary,
   normalizeCountdownTitle,
@@ -23,8 +20,8 @@ import {
 } from '../src/logic/countdown.ts';
 
 /**
- * 倒数日纯逻辑单测（2026-11-24）。每组「正常 / 边界」都配至少一条负例
- * （AGENTS.md 硬规则 3：每个校验函数必须有负例）。
+ * 倒数日纯逻辑单测（2026-11-24；2026-11-26 取消内置派生项）。
+ * 每组「正常 / 边界」都配至少一条负例（AGENTS.md 硬规则 3）。
  */
 
 /* ------------------------------ 日期差 ------------------------------ */
@@ -205,43 +202,6 @@ test('countdownToday：按本地时区自然日（+08:00 下 UTC 16:00 已是次
   assert.equal(countdownToday(ms, 0), '2026-11-24');
 });
 
-/* ------------------------------ 派生项 ------------------------------ */
-
-test('派生项：出生当天算第 1 天，之后每天 +1', () => {
-  const today0 = derivedBirthdayCountdown({
-    babyName: '恩恩',
-    birthdayDate: '2025-04-25',
-    today: '2025-04-25',
-  });
-  assert.ok(today0 !== null);
-  assert.equal(today0!.id, DERIVED_BIRTHDAY_ID);
-  assert.equal(today0!.days, 1);
-  assert.equal(today0!.title, '恩恩出生第');
-  assert.equal(today0!.text, '恩恩出生第 1 天');
-  assert.equal(today0!.dateNote, '起始日: 2025-4-25 星期五');
-
-  const later = derivedBirthdayCountdown({
-    babyName: '恩恩',
-    birthdayDate: '2025-04-25',
-    today: '2026-11-24',
-  });
-  assert.equal(later!.days, 579); // 578 + 1
-  assert.equal(later!.text, '恩恩出生第 579 天');
-});
-
-test('派生项：名字为空 / null 时回退「宝宝」', () => {
-  const d = derivedBirthdayCountdown({ babyName: '   ', birthdayDate: '2026-11-24', today: '2026-11-24' });
-  assert.equal(d!.title, '宝宝出生第');
-  assert.equal(derivedBirthdayCountdown({ babyName: null, birthdayDate: '2026-11-24', today: '2026-11-24' })!.days, 1);
-});
-
-test('派生项负例：生日未填 / 空串 / 脏数据 / 晚于今天 → null（不显示也不入库）', () => {
-  assert.equal(derivedBirthdayCountdown({ babyName: 'X', birthdayDate: null, today: '2026-11-24' }), null);
-  assert.equal(derivedBirthdayCountdown({ babyName: 'X', birthdayDate: '', today: '2026-11-24' }), null);
-  assert.equal(derivedBirthdayCountdown({ babyName: 'X', birthdayDate: '2025-02-30', today: '2026-11-24' }), null);
-  assert.equal(derivedBirthdayCountdown({ babyName: 'X', birthdayDate: '2026-11-25', today: '2026-11-24' }), null);
-});
-
 /* ------------------------------ 排序 / 置顶 ------------------------------ */
 
 function item(over: Partial<CountdownItem> & { id: string }): CountdownItem {
@@ -283,109 +243,71 @@ test('resolvePinnedItem：只认未软删的 pinned；脏数据多条置顶时�
   );
 });
 
-test('resolveCountdownHero：用户置顶优先；无置顶时用派生项；都没有 → null', () => {
+test('resolveCountdownHero：只认用户置顶项；没有置顶项时 → null（不回落到出生项）', () => {
   const pinned = item({ id: 'a', pinned: true, title: '结婚纪念日', targetDate: '2026-11-04' });
-  const hero1 = resolveCountdownHero({
-    items: [pinned],
-    babyName: '恩恩',
-    birthdayDate: '2025-04-25',
-    today: '2026-11-24',
-  });
-  assert.equal(hero1!.kind, 'item');
-  assert.equal(hero1!.id, 'a');
-  assert.equal(hero1!.text, '结婚纪念日已经 20 天');
+  const hero = resolveCountdownHero({ items: [pinned], today: '2026-11-24' });
+  assert.equal(hero!.kind, 'item');
+  assert.equal(hero!.id, 'a');
+  assert.equal(hero!.text, '结婚纪念日已经 20 天');
 
-  const hero2 = resolveCountdownHero({
-    items: [item({ id: 'a' })],
-    babyName: '恩恩',
-    birthdayDate: '2025-04-25',
-    today: '2026-11-24',
-  });
-  assert.equal(hero2!.kind, 'derived');
-  assert.equal(hero2!.days, 579);
-
-  const hero3 = resolveCountdownHero({
-    items: [],
-    babyName: 'X',
-    birthdayDate: null,
-    today: '2026-11-24',
-  });
-  assert.equal(hero3, null);
+  // 2026-11-26 取消派生项：有条目但都没有置顶 → 不显示大卡（不再回落到内置出生项）
+  assert.equal(resolveCountdownHero({ items: [item({ id: 'a' })], today: '2026-11-24' }), null);
+  // 空列表同样 → null
+  assert.equal(resolveCountdownHero({ items: [], today: '2026-11-24' }), null);
 });
 
-test('countdownRows：置顶项不再出现在横条列表；派生项置顶时全部条目都在列表里', () => {
+test('resolveCountdownHero 负例：置顶项已软删 → null（不显示已删除项）', () => {
+  assert.equal(
+    resolveCountdownHero({ items: [item({ id: 'a', pinned: true, isDeleted: 1 })], today: '2026-11-24' }),
+    null,
+  );
+});
+
+test('countdownRows：置顶项不再出现在横条列表；无置顶项时全部条目都在列表里', () => {
   const a = item({ id: 'a', pinned: true, sortOrder: 10 });
   const b = item({ id: 'b', sortOrder: 20 });
-  const heroItem = resolveCountdownHero({ items: [a, b], babyName: 'X', birthdayDate: null, today: '2026-11-24' });
+  const heroItem = resolveCountdownHero({ items: [a, b], today: '2026-11-24' });
   assert.deepEqual(countdownRows([a, b], heroItem).map((i) => i.id), ['b']);
 
-  const heroDerived = resolveCountdownHero({
-    items: [b],
-    babyName: 'X',
-    birthdayDate: '2025-04-25',
-    today: '2026-11-24',
-  });
-  assert.deepEqual(countdownRows([b], heroDerived).map((i) => i.id), ['b']);
+  // 没有置顶项 → 没有大卡，所有未删条目都进列表
+  assert.equal(countdownRows([b], null).map((i) => i.id).length, 1);
 
   // 已软删的条目不进列表
   assert.deepEqual(
-    countdownRows([b, item({ id: 'gone', isDeleted: 1 })], heroDerived).map((i) => i.id),
+    countdownRows([b, item({ id: 'gone', isDeleted: 1 })], null).map((i) => i.id),
     ['b'],
   );
 });
 
-test('memoCountdownSummary：有置顶显示置顶文案；无置顶但有条目显示第一条；全空 → null', () => {  assert.equal(
-    memoCountdownSummary({
-      items: [],
-      babyName: '恩恩',
-      birthdayDate: '2025-04-25',
-      today: '2026-11-24',
-    }),
-    '恩恩出生第 579 天',
+test('memoCountdownSummary：有置顶显示置顶文案；无置顶但有条目显示第一条；全空 → null', () => {
+  assert.equal(
+    memoCountdownSummary({ items: [], today: '2026-11-24' }),
+    null,
   );
   assert.equal(
     memoCountdownSummary({
       items: [item({ id: 'a', title: '戒烟', targetDate: '2025-04-25' })],
-      babyName: 'X',
-      birthdayDate: null,
       today: '2026-11-24',
     }),
     '戒烟已经 578 天',
   );
+  // 有置顶项时优先显示置顶项文案
   assert.equal(
-    memoCountdownSummary({ items: [], babyName: 'X', birthdayDate: null, today: '2026-11-24' }),
-    null,
+    memoCountdownSummary({
+      items: [
+        item({ id: 'a', title: '戒烟', targetDate: '2025-04-25', sortOrder: 10 }),
+        item({ id: 'b', title: '结婚纪念日', targetDate: '2026-11-04', pinned: true, sortOrder: 20 }),
+      ],
+      today: '2026-11-24',
+    }),
+    '结婚纪念日已经 20 天',
   );
 });
 
-test('countdownDerivedRow：用户置顶时派生项以普通行补在列表；派生项已置顶 / 无生日 → null', () => {
-  const pinned = item({ id: 'a', pinned: true, title: '结婚纪念日', targetDate: '2026-11-04' });
-  const withUserPin = countdownDerivedRow({
-    items: [pinned],
-    babyName: '恩恩',
-    birthdayDate: '2025-04-25',
-    today: '2026-11-24',
-  });
-  assert.ok(withUserPin !== null);
-  assert.equal(withUserPin!.days, 579);
-
-  // 派生项自己就是大卡时不再重复出现在列表里
+test('memoCountdownSummary 负例：只有已软删的条目 → null（空态文案）', () => {
   assert.equal(
-    countdownDerivedRow({
-      items: [],
-      babyName: '恩恩',
-      birthdayDate: '2025-04-25',
-      today: '2026-11-24',
-    }),
-    null,
-  );
-
-  // 没有生日：派生项不存在
-  assert.equal(
-    countdownDerivedRow({
-      items: [pinned],
-      babyName: 'X',
-      birthdayDate: null,
+    memoCountdownSummary({
+      items: [item({ id: 'gone', title: '戒烟', targetDate: '2025-04-25', isDeleted: 1 })],
       today: '2026-11-24',
     }),
     null,

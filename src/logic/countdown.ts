@@ -15,8 +15,8 @@
  *  - 目标日就是今天 → 「<标题>就是今天」（不显示大数字）。
  *  - 数字一律按本地自然日计算，与时分无关。
  *
- * 派生项「<宝宝名>出生第 N 天」由宝宝生日推出（N = 相差天数 + 1，出生当天是
- * 第 1 天），不入库、不可改标题；生日未填 / 脏数据时不产生派生项。
+ * 2026-11-26 取消内置派生项（用户真机反馈）：倒数日只显示
+ * 用户自己新增的条目；没有条目时页面为空状态，等用户自己添加。
  */
 
 import { ymdDayNumber } from './age.ts';
@@ -24,9 +24,6 @@ import { localDayKey } from './recordTime.ts';
 
 /** 标题长度上限（按码点计数，避免把 emoji 拆成两半判定超长） */
 export const COUNTDOWN_TITLE_MAX = 30;
-
-/** 派生项（出生第 N 天）的固定 id：不入库，只用于渲染 key / testID 拼接 */
-export const DERIVED_BIRTHDAY_ID = 'derived-birthday';
 
 const WEEKDAYS: readonly string[] = [
   '星期日',
@@ -169,48 +166,6 @@ export function countdownParts(item: CountdownLike, today: string): CountdownPar
   };
 }
 
-/* ------------------------------ 派生项 ------------------------------ */
-
-export interface DerivedCountdown {
-  id: typeof DERIVED_BIRTHDAY_ID;
-  /** 左侧标签：「<宝宝名>出生第」 */
-  title: string;
-  /** 出生当天算第 1 天 */
-  days: number;
-  /** 完整一句话：「<宝宝名>出生第 N 天」 */
-  text: string;
-  /** 「起始日: 2025-4-25 星期五」 */
-  dateNote: string;
-}
-
-/**
- * 内置派生项「<宝宝名>出生第 N 天」。
- * - 生日未填 / 非法 / 晚于今天 → null（不显示，也不入库）；
- * - N = 出生日到今天相差的自然日数 + 1（出生当天 = 第 1 天），口径与疫苗页
- *   的 ymdDayNumber 一致；
- * - 宝宝名为空时回退「宝宝」。
- */
-export function derivedBirthdayCountdown(params: {
-  babyName: string | null | undefined;
-  birthdayDate: string | null | undefined;
-  today: string;
-}): DerivedCountdown | null {
-  const birthday = params.birthdayDate;
-  if (birthday === null || birthday === undefined || birthday.length === 0) return null;
-  if (!isValidCountdownDate(birthday)) return null;
-  const diff = countdownDays(birthday, params.today);
-  if (diff < 0) return null;
-  const name = (params.babyName ?? '').trim() === '' ? '宝宝' : (params.babyName ?? '').trim();
-  const days = diff + 1;
-  return {
-    id: DERIVED_BIRTHDAY_ID,
-    title: `${name}出生第`,
-    days,
-    text: `${name}出生第 ${days} 天`,
-    dateNote: `起始日: ${countdownDateLabel(birthday)}`,
-  };
-}
-
 /* ------------------------------ 列表 / 置顶 ------------------------------ */
 
 /** 用户自己建的倒数日（与 DB 行一一对应，snake_case 行由 queries 层转换） */
@@ -246,9 +201,9 @@ export function resolvePinnedItem(items: readonly CountdownItem[]): CountdownIte
 }
 
 export interface CountdownHero {
-  /** 'derived' = 内置出生天数；'item' = 用户置顶项 */
-  kind: 'derived' | 'item';
-  /** 派生项固定为 DERIVED_BIRTHDAY_ID；用户项为其 id */
+  /** 'item' = 用户置顶项（2026-11-26 起大卡只来自用户置顶项） */
+  kind: 'item';
+  /** 用户置顶项的 id */
   id: string;
   label: string;
   days: number | null;
@@ -258,42 +213,24 @@ export interface CountdownHero {
 }
 
 /**
- * 置顶大卡取哪一条：用户显式置顶项优先；没有置顶项时用内置出生天数派生项
- * （用户没设置其他置顶时它默认置顶）；两者都没有时返回 null。
+ * 置顶大卡取哪一条：只取用户显式置顶项；没有置顶项时返回 null（不再回落到
+ * 内置出生天数派生项——2026-11-26 取消）。
  */
 export function resolveCountdownHero(params: {
   items: readonly CountdownItem[];
-  babyName: string | null | undefined;
-  birthdayDate: string | null | undefined;
   today: string;
 }): CountdownHero | null {
   const pinned = resolvePinnedItem(params.items);
-  if (pinned !== null) {
-    const parts = countdownParts(pinned, params.today);
-    return {
-      kind: 'item',
-      id: pinned.id,
-      label: parts.label,
-      days: parts.days,
-      unit: parts.unit,
-      text: parts.text,
-      dateNote: parts.dateNote,
-    };
-  }
-  const derived = derivedBirthdayCountdown({
-    babyName: params.babyName,
-    birthdayDate: params.birthdayDate,
-    today: params.today,
-  });
-  if (derived === null) return null;
+  if (pinned === null) return null;
+  const parts = countdownParts(pinned, params.today);
   return {
-    kind: 'derived',
-    id: derived.id,
-    label: derived.title,
-    days: derived.days,
-    unit: '天',
-    text: derived.text,
-    dateNote: derived.dateNote,
+    kind: 'item',
+    id: pinned.id,
+    label: parts.label,
+    days: parts.days,
+    unit: parts.unit,
+    text: parts.text,
+    dateNote: parts.dateNote,
   };
 }
 
@@ -303,35 +240,13 @@ export function countdownRows(
   hero: CountdownHero | null,
 ): CountdownItem[] {
   const live = sortCountdowns(items.filter((it) => it.isDeleted === 0));
-  if (hero === null || hero.kind === 'derived') return live;
+  if (hero === null) return live;
   return live.filter((it) => it.id !== hero.id);
-}
-
-/**
- * 派生项在列表里的补充位置：用户置顶项占了大卡时，内置「出生第 N 天」仍要能看到，
- * 所以它以普通横条行出现在列表最上方（不可编辑 / 不可删除）。
- * 大卡已经是派生项、或没有宝宝生日时返回 null。
- */
-export function countdownDerivedRow(params: {
-  items: readonly CountdownItem[];
-  babyName: string | null | undefined;
-  birthdayDate: string | null | undefined;
-  today: string;
-}): DerivedCountdown | null {
-  const hero = resolveCountdownHero(params);
-  if (hero === null || hero.kind !== 'item') return null;
-  return derivedBirthdayCountdown({
-    babyName: params.babyName,
-    birthdayDate: params.birthdayDate,
-    today: params.today,
-  });
 }
 
 /** 备忘页子项目摘要：优先显示置顶项文案；没有置顶但有条目时用第一条；全空 → null */
 export function memoCountdownSummary(params: {
   items: readonly CountdownItem[];
-  babyName: string | null | undefined;
-  birthdayDate: string | null | undefined;
   today: string;
 }): string | null {
   const hero = resolveCountdownHero(params);

@@ -22,7 +22,7 @@ import { useCallback, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { getDbStatus, type DbStatus } from '../src/db/expoAdapter.ts';
+import { getDbFileSizeBytes, getDbStatus, type DbStatus } from '../src/db/expoAdapter.ts';
 import { fontSize, fontWeight, radius, spacing } from '../src/theme/tokens.ts';
 import { useTokens } from '../src/theme/useTokens.ts';
 
@@ -52,6 +52,25 @@ export default function AboutScreen() {
       } catch (e) {
         setStatus({ status: null, error: e instanceof Error ? e.message : String(e) });
       }
+    }, []),
+  );
+
+  // 数据库文件大小（2026-11-26 从备份页挪来）：备份页改版后不再展示技术数字，
+  // 但排查问题仍需要它，放进「技术信息」；读不到时如实显示，不冒充 0。
+  const [dbFileSize, setDbFileSize] = useState<string | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      let cancelled = false;
+      getDbFileSizeBytes()
+        .then((bytes) => {
+          if (!cancelled) setDbFileSize(`${Math.max(1, Math.round(bytes / 1024))} KB`);
+        })
+        .catch(() => {
+          if (!cancelled) setDbFileSize('读取失败');
+        });
+      return () => {
+        cancelled = true;
+      };
     }, []),
   );
 
@@ -132,6 +151,9 @@ export default function AboutScreen() {
               </Text>
               <Text style={[styles.techRow, { color: tokens.textMuted }]}>
                 {`宝宝档案 ${status.status.babyProfileCount}`}
+              </Text>
+              <Text testID="db-file-size" style={[styles.techRow, { color: tokens.textMuted }]}>
+                {`数据库文件 ${dbFileSize ?? '读取中…'}`}
               </Text>
             </>
           ) : (

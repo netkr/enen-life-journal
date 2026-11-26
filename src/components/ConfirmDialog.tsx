@@ -17,10 +17,15 @@
  * 冒烟兼容：`scripts/smoke-android.sh` 按 `text="删除这条记录？"` / `text="删除"` /
  * `text="取消"` 定位，所以标题 / 按钮文案必须与调用方原文一致；按钮另有
  * testID `confirm-ok` / `confirm-cancel`。
+ *
+ * 2026-11-26 新增可选 `variant`（'danger' | 'primary'，默认 'danger'）：
+ * 恢复备份的确认框不是危险操作，用 'primary'（主色填充 + onPrimary 文字，
+ * 见 src/theme/confirmVariant.ts）；不传时与既有删除确认逐字节一致。
  */
 
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { confirmButtonColors, type ConfirmVariant } from '../theme/confirmVariant.ts';
 import { fontSize, fontWeight, radius, spacing } from '../theme/tokens.ts';
 import { useTokens } from '../theme/useTokens.ts';
 
@@ -33,6 +38,8 @@ export interface ConfirmDialogProps {
   message?: string;
   /** 确认按钮文字，默认「删除」 */
   confirmText?: string;
+  /** 确认按钮语义配色，默认 'danger'（删除类）；非危险确认用 'primary' */
+  variant?: ConfirmVariant;
   /** 点取消 / 返回键 / 点遮罩外 */
   onCancel: () => void;
   /** 点确认按钮 */
@@ -44,10 +51,12 @@ export function ConfirmDialog({
   title,
   message,
   confirmText = '删除',
+  variant = 'danger',
   onCancel,
   onConfirm,
 }: ConfirmDialogProps) {
   const { tokens } = useTokens();
+  const okColors = confirmButtonColors(tokens, variant);
 
   return (
     <Modal
@@ -79,8 +88,14 @@ export function ConfirmDialog({
               testID="confirm-ok"
               accessibilityRole="button"
               onPress={onConfirm}
-              style={[styles.button, { backgroundColor: 'transparent', borderColor: tokens.danger }]}>
-              <Text style={[styles.buttonText, { color: tokens.danger }]}>{confirmText}</Text>
+              style={[
+                styles.button,
+                {
+                  backgroundColor: okColors.backgroundColor,
+                  borderColor: okColors.borderColor,
+                },
+              ]}>
+              <Text style={[styles.buttonText, { color: okColors.textColor }]}>{confirmText}</Text>
             </Pressable>
           </View>
         </View>

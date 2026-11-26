@@ -6,8 +6,9 @@
  * 不加插画、阴影、渐变、动效（docs/DESIGN.md §6.12）。
  *
  * 数据与计数全部走纯逻辑 src/logic/countdown.ts（配单测与负例）：
- * - 置顶大卡：用户显式置顶项优先，否则内置派生项「<宝宝名>出生第 N 天」；
- * - 横条列表：其余条目按 sort_order；
+ * - 置顶大卡：只显示用户显式置顶的那一项；没有置顶项时不显示大卡
+ *   （2026-11-26 取消内置派生项，用户真机反馈）；
+ * - 横条列表：其余条目按 sort_order；一条都没有时显示空状态，引导用户新增；
  * - 删除：自绘 ConfirmDialog 红色「删除」→ 软删（is_deleted = 1）+ 5 秒撤销条，
  *   与既有记录删除一致（绝不 DELETE）。
  */
@@ -22,7 +23,6 @@ import { UndoBar } from '../../src/components/UndoBar.tsx';
 import { getDb } from '../../src/db/expoAdapter.ts';
 import { listCountdowns } from '../../src/db/queries.ts';
 import {
-  countdownDerivedRow,
   countdownParts,
   countdownRows,
   countdownToday,
@@ -51,7 +51,6 @@ function toItem(row: ReturnType<typeof listCountdowns>[number]): CountdownItem {
 export default function CountdownScreen() {
   const { tokens } = useTokens();
   const insets = useSafeAreaInsets();
-  const baby = useAppStore((s) => s.baby);
   const offsetMinutes = useMemo(() => -new Date().getTimezoneOffset(), []);
 
   const [items, setItems] = useState<CountdownItem[]>([]);
@@ -76,20 +75,8 @@ export default function CountdownScreen() {
 
   useFocusEffect(useCallback(() => reload(), [reload]));
 
-  const hero = resolveCountdownHero({
-    items,
-    babyName: baby?.name ?? null,
-    birthdayDate: baby?.birthdayDate ?? null,
-    today,
-  });
+  const hero = resolveCountdownHero({ items, today });
   const rows = countdownRows(items, hero);
-  // 用户置顶项占了大卡时，内置「出生第 N 天」仍在列表最上方显示（不可编辑 / 删除）
-  const derivedRow = countdownDerivedRow({
-    items,
-    babyName: baby?.name ?? null,
-    birthdayDate: baby?.birthdayDate ?? null,
-    today,
-  });
   const group = tokens.group.supplement;
 
   const goBack = () => {
@@ -143,18 +130,13 @@ export default function CountdownScreen() {
         )}
 
         {hero !== null && (
-          /* 用户置顶项（kind='item'）的大卡整块可点 → 进编辑页（取消置顶 / 改标题都在那里）；
-             内置派生项不可点（它不入库、不可改）。 */
+          /* 用户置顶项的大卡整块可点 → 进编辑页（取消置顶 / 改标题都在那里）。
+             没有置顶项时不显示大卡（2026-11-26 取消内置派生项）。 */
           <Pressable
             testID="countdown-hero"
-            accessibilityRole={hero.kind === 'item' ? 'button' : undefined}
+            accessibilityRole="button"
             accessibilityLabel={hero.text}
-            disabled={hero.kind !== 'item'}
-            onPress={
-              hero.kind === 'item'
-                ? () => router.push(`/countdown/edit?id=${encodeURIComponent(hero.id)}`)
-                : undefined
-            }
+            onPress={() => router.push(`/countdown/edit?id=${encodeURIComponent(hero.id)}`)}
             style={[styles.heroCard, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
             <View style={styles.heroLeft}>
               <Text testID="countdown-hero-title" style={[styles.heroTitle, { color: tokens.textPrimary }]}>
@@ -178,24 +160,6 @@ export default function CountdownScreen() {
         )}
 
         <View style={styles.rows}>
-          {derivedRow !== null && (
-            <View
-              testID="countdown-row-derived"
-              style={[styles.rowCard, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-              <View style={styles.rowLeft}>
-                <Text style={[styles.rowTitle, { color: tokens.textPrimary }]} numberOfLines={2}>
-                  {derivedRow.title}
-                </Text>
-                <Text style={[styles.rowDate, { color: tokens.textSecondary }]}>{derivedRow.dateNote}</Text>
-              </View>
-              <View style={[styles.rowBlock, { backgroundColor: group.tint }]}>
-                <Text testID="countdown-row-derived-days" style={[styles.rowDays, { color: group.deep }]}>
-                  {String(derivedRow.days)}
-                </Text>
-                <Text style={[styles.rowUnit, { color: group.deep }]}>天</Text>
-              </View>
-            </View>
-          )}
           {rows.map((item) => {
             const parts = countdownParts(item, today);
             return (
@@ -234,7 +198,7 @@ export default function CountdownScreen() {
 
         {error === null && hero === null && rows.length === 0 && (
           <Text testID="countdown-empty" style={[styles.empty, { color: tokens.textMuted }]}>
-            还没有倒数日。点右上角「+ 新增」，添加生日、纪念日或目标日，这里会显示已经 / 还有多少天。
+            还没有倒数日，点右上角「+ 新增」添加生日、纪念日或目标日。
           </Text>
         )}
       </ScrollView>

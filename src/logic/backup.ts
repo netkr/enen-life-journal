@@ -305,7 +305,7 @@ export function summarizeBackup(backup: BackupFile): BackupSummary {
 
 /* ------------------------------ 导出摘要 ------------------------------ */
 
-/** 导出结果摘要（数据管理页「已生成备份：N 条记录 · X KB」里数字的来源） */
+/** 导出结果摘要（数据页导出结果的 accessibilityLabel「备份好了，共 N 条记录」里数字的来源） */
 export interface ExportSummary {
   /** 记录总数（含已软删的行，与备份文件内容口径一致） */
   recordCount: number;
