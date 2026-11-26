@@ -171,3 +171,25 @@ test('备忘录：对不存在的 id updateNote → 抛错（含空补丁）', (
     '空补丁也要先校验 id 是否存在',
   );
 });
+
+test('备忘录：删除再撤销后保持原位置（软删 / 恢复都不刷新 updated_at）', () => {
+  const { raw, db } = freshDb();
+  insertNote(db, { id: 'n-a', title: 'A', body: '' });
+  insertNote(db, { id: 'n-b', title: 'B', body: '' });
+  insertNote(db, { id: 'n-c', title: 'C', body: '' });
+  setUpdatedAt(raw, 'n-a', 300);
+  setUpdatedAt(raw, 'n-b', 200);
+  setUpdatedAt(raw, 'n-c', 100);
+  assert.deepEqual(listNotes(db).map((r) => r.id), ['n-a', 'n-b', 'n-c']);
+
+  softDeleteNote(db, 'n-b');
+  assert.deepEqual(listNotes(db).map((r) => r.id), ['n-a', 'n-c']);
+
+  restoreNote(db, 'n-b');
+  assert.deepEqual(
+    listNotes(db).map((r) => r.id),
+    ['n-a', 'n-b', 'n-c'],
+    '撤销删除后必须回到原位置，不能跳到最前面',
+  );
+  assert.equal(getNote(db, 'n-b')!.updated_at, 200, '软删 / 恢复不得改写 updated_at');
+});

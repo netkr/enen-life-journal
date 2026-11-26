@@ -17,6 +17,10 @@ import {
   updateCountdown,
 } from '../src/db/queries.ts';
 import {
+  resolvePinnedItem,
+  type CountdownItem,
+} from '../src/logic/countdown.ts';
+import {
   BACKUP_FORMAT,
   BACKUP_SCHEMA_VERSION,
   buildBackup,
@@ -129,7 +133,7 @@ test('倒数日：按补丁更新字段（title / targetDate / countFromOne / so
   assert.equal(row.sort_order, 50);
 });
 
-test('倒数日：软删后列表看不到、置顶被清掉；撤销后恢复（绝不 DELETE）', () => {
+test('倒数日：软删后列表看不到、pinned 原样保留；撤销后恢复（绝不 DELETE）', () => {
   const { db, raw } = freshDb();
   insertCountdown(db, {
     id: 'cd-1', title: 'A', targetDate: '2027-01-01', countFromOne: false, pinned: true, sortOrder: 10,
@@ -143,7 +147,7 @@ test('倒数日：软删后列表看不到、置顶被清掉；撤销后恢复�
     pinned: number;
   };
   assert.equal(rawRow.is_deleted, 1, '软删必须是 is_deleted = 1（行仍在）');
-  assert.equal(rawRow.pinned, 0, '软删时同时清掉置顶');
+  assert.equal(rawRow.pinned, 1, '软删不清 pinned：撤销后要回到原置顶状态（已删除行不会被当作置顶显示）');
 
   restoreCountdown(db, 'cd-1');
   assert.deepEqual(listCountdowns(db).map((r) => r.id), ['cd-1']);
@@ -406,4 +410,73 @@ test('备份负例对照：同一份模板（带合法 countdowns）必须通过
     assert.equal(file.countdowns.length, 1);
     assert.equal(file.countdowns[0]!.targetDate, '2027-01-01');
   }
+});
+
+/** DB 行 → logic 层条目（与 app/countdown/index.tsx 的 toItem 同口径） */
+function toItems(rows: ReturnType<typeof listCountdowns>): CountdownItem[] {
+  return rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    targetDate: row.target_date,
+    countFromOne: row.count_from_one === 1,
+    pinned: row.pinned === 1,
+    sortOrder: row.sort_order,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    isDeleted: row.is_deleted === 1 ? 1 : 0,
+  }));
+}
+
+test('倒数日：置顶项删除再撤销 → 仍然置顶（软删不清 pinned）', () => {
+  const { db, raw } = freshDb();
+  insertCountdown(db, {
+    id: 'cd-1', title: 'A', targetDate: '2027-01-01', countFromOne: false, pinned: true, sortOrder: 10,
+  });
+  const before = raw.prepare('SELECT updated_at FROM countdown WHERE id = ?').get('cd-1') as {
+    updated_at: number;
+  };
+
+  softDeleteCountdown(db, 'cd-1');
+  restoreCountdown(db, 'cd-1');
+
+  assert.deepEqual(listCountdowns(db).map((r) => r.id), ['cd-1']);
+  assert.equal(getCountdown(db, 'cd-1')!.pinned, 1, '撤销后必须恢复置顶');
+  assert.equal(resolvePinnedItem(toItems(listCountdowns(db)))!.id, 'cd-1');
+  assert.equal(
+    (raw.prepare('SELECT updated_at FROM countdown WHERE id = ?').get('cd-1') as { updated_at: number })
+      .updated_at,
+    before.updated_at,
+    '软删 / 恢复不得改写 updated_at',
+  );
+});
+
+test('倒数日：删除期间置顶了别的条目 → 撤销旧条目后不会出现两个置顶', () => {
+  const { db } = freshDb();
+  insertCountdown(db, {
+    id: 'cd-1', title: 'A', targetDate: '2027-01-01', countFromOne: false, pinned: true, sortOrder: 10,
+  });
+  insertCountdown(db, {
+    id: 'cd-2', title: 'B', targetDate: '2027-01-02', countFromOne: false, pinned: false, sortOrder: 20,
+  });
+  softDeleteCountdown(db, 'cd-1');
+  updateCountdown(db, 'cd-2', { pinned: true });
+  restoreCountdown(db, 'cd-1');
+
+  const rows = listCountdowns(db);
+  assert.deepEqual(rows.filter((r) => r.pinned === 1).map((r) => r.id), ['cd-2']);
+  assert.equal(resolvePinnedItem(toItems(rows))!.id, 'cd-2');
+});
+
+test('倒数日：软删期间 pinned=1 的已删除行不会被当作置顶显示', () => {
+  const { db } = freshDb();
+  insertCountdown(db, {
+    id: 'cd-1', title: 'A', targetDate: '2027-01-01', countFromOne: false, pinned: true, sortOrder: 10,
+  });
+  softDeleteCountdown(db, 'cd-1');
+
+  // 软删不再清 pinned，行仍是 pinned=1 + is_deleted=1
+  assert.deepEqual(listCountdowns(db), []);
+  const allRows = db.all<ReturnType<typeof listCountdowns>[number]>('SELECT * FROM countdown');
+  assert.equal(allRows[0]!.pinned, 1, '前提：这一行在库里确实是 pinned=1');
+  assert.equal(resolvePinnedItem(toItems(allRows)), null, '已删除的置顶行不得显示为置顶');
 });

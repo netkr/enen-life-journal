@@ -705,17 +705,21 @@ export function updateCountdown(db: Db, id: string, patch: CountdownPatch): void
   });
 }
 
-/** 软删倒数日（is_deleted = 1 并清掉置顶；绝不 DELETE） */
+/**
+ * 软删倒数日（只置 is_deleted = 1；绝不 DELETE）。
+ *
+ * 不动 pinned / updated_at：撤销删除后要回到原来的位置与置顶状态。
+ * 已删除行的 pinned 不会影响界面——listCountdowns 只查未删行，
+ * resolvePinnedItem 也过滤了 isDeleted。删除期间若用户置顶了别的条目，
+ * 那次 UPDATE 会清掉本行的 pinned，撤销后不会出现两个置顶。
+ */
 export function softDeleteCountdown(db: Db, id: string): void {
-  db.run('UPDATE countdown SET is_deleted = 1, pinned = 0, updated_at = ? WHERE id = ?', [
-    Date.now(),
-    id,
-  ]);
+  db.run('UPDATE countdown SET is_deleted = 1 WHERE id = ?', [id]);
 }
 
-/** 撤销软删（is_deleted = 0；同样绝不 DELETE） */
+/** 撤销软删（只置 is_deleted = 0，不动 pinned / updated_at；同样绝不 DELETE） */
 export function restoreCountdown(db: Db, id: string): void {
-  db.run('UPDATE countdown SET is_deleted = 0, updated_at = ? WHERE id = ?', [Date.now(), id]);
+  db.run('UPDATE countdown SET is_deleted = 0 WHERE id = ?', [id]);
 }
 
 /** 新建倒数日的默认排序值：当前最大值 + 10（与 seed 的 sort_order 步长一致） */
@@ -795,14 +799,19 @@ export function updateNote(db: Db, id: string, patch: NotePatch): void {
   });
 }
 
-/** 软删备忘录（is_deleted = 1；绝不 DELETE） */
+/**
+ * 软删备忘录（只置 is_deleted = 1；绝不 DELETE）。
+ *
+ * 不刷新 updated_at：列表按 updated_at 倒序，若删除 / 撤销时刷新时间戳，
+ * 撤销删除的条目会跳到列表最前面，而不是回到原来的位置。
+ */
 export function softDeleteNote(db: Db, id: string): void {
-  db.run('UPDATE note SET is_deleted = 1, updated_at = ? WHERE id = ?', [Date.now(), id]);
+  db.run('UPDATE note SET is_deleted = 1 WHERE id = ?', [id]);
 }
 
-/** 撤销软删（is_deleted = 0；同样绝不 DELETE） */
+/** 撤销软删（只置 is_deleted = 0，不刷新 updated_at；同样绝不 DELETE） */
 export function restoreNote(db: Db, id: string): void {
-  db.run('UPDATE note SET is_deleted = 0, updated_at = ? WHERE id = ?', [Date.now(), id]);
+  db.run('UPDATE note SET is_deleted = 0 WHERE id = ?', [id]);
 }
 
 /* ----------------------------- 设置（M5a） ----------------------------- */
