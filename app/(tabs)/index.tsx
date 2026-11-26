@@ -7,10 +7,13 @@
  *    （ageTextFor，比较日=今天）。未填档案时显示「点击设置宝宝档案」，点击跳档案页。
  * 2. 进行中计时条：仅有进行中记录时出现（OngoingBar，时长每秒实时刷新）。
  * 3. 今日概览卡（TodayOverview）：奶量 / 睡眠 / 换尿布，口径见 src/logic/overview.ts。
- * 4. 活动卡片流：按 group_key 分组（组顺序 = 组内最小 sort_order），每组上方一个
+ * 4. 入口行：今日概览正下方一排 5 个图标按钮（搜索 / 更多项目 / 生长曲线 /
+ *    疫苗计划 / 历史记录，图标在上、文字在下，每项 ≥48dp 点击区）。2026-11-26
+ *    P2（用户选择）从页面最底部的 2 列网格前移到这里：目标用户不需要滑到底
+ *    才找得到入口；testID 全部保持不变。
+ * 5. 活动卡片流：按 group_key 分组（组顺序 = 组内最小 sort_order），每组上方一个
  *    13px 小标题；组内每个类型一张 ActivityCard（名称 + 上次 + 今天/近24小时 +
  *    快捷录入 + 一键计时）。12 张卡的 testID 全部保持不变。
- * 5. 底部入口：2 列小方块网格（搜索 / 更多记录项目 / 生长曲线 / 疫苗计划 / 历史记录）。
  *
  * 2026-11-26 取消首页「该备份了」提醒条（用户真机反馈）：不再在首页提示备份，
  * 导出入口仍在「我的 → 备份与恢复」。
@@ -43,18 +46,21 @@ import { useAppStore } from '../../src/store/useAppStore.ts';
 import { fontSize, fontWeight, radius, spacing } from '../../src/theme/tokens.ts';
 import { useTokens } from '../../src/theme/useTokens.ts';
 
-/** 底部入口（PRD §4.3 第二排 V1 保留项 + §4.8 搜索）；testID 保持不变 */
+/** 概览下方入口行（PRD §4.3 第二排 V1 保留项 + §4.8 搜索）；testID 保持不变。
+ *  5 个按钮同排，宽度约 60dp/项（360dp 屏）：文字用 12px 并缩短到 4 个字以内
+ *  （「更多记录项目」→「更多项目」），完整名称仍在无障碍标签里。 */
 const ENTRIES: ReadonlyArray<{
   testID: string;
   label: string;
+  accessibilityLabel: string;
   icon: 'magnify' | 'view-grid-outline' | 'chart-line' | 'needle' | 'timeline-text-outline';
   route: string;
 }> = [
-  { testID: 'search-entry', label: '搜索', icon: 'magnify', route: '/search' },
-  { testID: 'home-all-activities-link', label: '更多记录项目', icon: 'view-grid-outline', route: '/all-activities' },
-  { testID: 'home-growth-link', label: '生长曲线', icon: 'chart-line', route: '/growth' },
-  { testID: 'home-vaccines-link', label: '疫苗计划', icon: 'needle', route: '/vaccines' },
-  { testID: 'home-timeline-link', label: '历史记录', icon: 'timeline-text-outline', route: '/timeline' },
+  { testID: 'search-entry', label: '搜索', accessibilityLabel: '搜索', icon: 'magnify', route: '/search' },
+  { testID: 'home-all-activities-link', label: '更多项目', accessibilityLabel: '更多记录项目', icon: 'view-grid-outline', route: '/all-activities' },
+  { testID: 'home-growth-link', label: '生长曲线', accessibilityLabel: '生长曲线', icon: 'chart-line', route: '/growth' },
+  { testID: 'home-vaccines-link', label: '疫苗计划', accessibilityLabel: '疫苗计划', icon: 'needle', route: '/vaccines' },
+  { testID: 'home-timeline-link', label: '历史记录', accessibilityLabel: '历史记录', icon: 'timeline-text-outline', route: '/timeline' },
 ];
 
 /** 本地时区的今天，格式 YYYY-MM-DD（ageTextFor 的比较日） */
@@ -161,6 +167,28 @@ export default function HomeScreen() {
       {/* 今日概览：奶量 / 睡眠 / 换尿布（PRD §4.3） */}
       <TodayOverview />
 
+      {/* 入口行：概览正下方一排 5 个图标按钮（2026-11-26 P2 前移；原先在页面
+          最底部的 2 列网格已删除，避免两处重复）。每项 flex:1（约 60dp 宽），
+          minHeight 56dp ≥ 48dp 热区；图标在上、文字在下，单行不换行。 */}
+      <View testID="home-entries" style={styles.entryRow}>
+        {ENTRIES.map((e) => (
+          <Pressable
+            key={e.testID}
+            testID={e.testID}
+            accessibilityRole="button"
+            accessibilityLabel={e.accessibilityLabel}
+            onPress={() => router.push(e.route)}
+            style={[styles.entryItem, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+            <MaterialCommunityIcons name={e.icon} size={22} color={tokens.primaryText} />
+            <Text
+              numberOfLines={1}
+              style={[styles.entryText, { color: tokens.textPrimary }]}>
+              {e.label}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+
       {/* 活动卡片流：按分组，每组上方一个小标题 */}
       {groups.map((g) => (
         <View key={g.groupKey} style={styles.group}>
@@ -172,20 +200,6 @@ export default function HomeScreen() {
           </View>
         </View>
       ))}
-
-      {/* 底部入口：2 列小方块网格（图标 + 文字），每块 ≥56dp 高 */}
-      <View style={styles.entryGrid}>
-        {ENTRIES.map((e) => (
-          <Pressable
-            key={e.testID}
-            testID={e.testID}
-            onPress={() => router.push(e.route)}
-            style={[styles.entryTile, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-            <MaterialCommunityIcons name={e.icon} size={22} color={tokens.primaryText} />
-            <Text style={[styles.entryText, { color: tokens.textPrimary }]}>{e.label}</Text>
-          </Pressable>
-        ))}
-      </View>
       </ScrollView>
       {/* 状态栏遮挡条：头区渐变 edge-to-edge 顶到屏幕顶端，滚动后头区下方内容
           （进行中计时条 / 分组小标题）会压在状态栏时间上。一旦内容进入状态栏
@@ -261,27 +275,29 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     gap: spacing.sm,
   },
-  entryGrid: {
+  entryRow: {
+    // 一排 5 项，不换行：每项 flex:1，间距 4dp（5 项 × ~60dp + 4 × 4dp + 边距
+    // 16dp×2 在 360dp 屏上正好放下）
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    marginTop: spacing.lg,
+    alignItems: 'stretch',
+    gap: spacing.xs,
+    marginTop: spacing.md,
     paddingHorizontal: spacing.lg,
   },
-  entryTile: {
-    // 2 列：(容器宽 - 列间距) / 2；用百分比避免固定屏宽假设
-    width: '48.5%',
-    minHeight: 56,
-    flexDirection: 'row',
+  entryItem: {
+    flex: 1,
+    minHeight: 56, // ≥48dp 点击区（DESIGN.md §4）
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.xs,
-    paddingVertical: spacing.md,
-    borderRadius: radius.lg,
+    gap: 2,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: 2,
+    borderRadius: radius.md,
     borderWidth: StyleSheet.hairlineWidth,
   },
   entryText: {
-    fontSize: fontSize.md,
+    fontSize: fontSize.xs,
     fontWeight: fontWeight.semibold,
+    textAlign: 'center',
   },
 });

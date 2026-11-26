@@ -71,7 +71,7 @@
   - 疫苗页「记录」按钮：实测曾为 38×21dp，现为 `minWidth: 64` + `minHeight: 48` 的幽灵按钮（surface 底 + 发丝描边 + textPrimary 文字），≥48dp。
   - **返回键用 hitSlop 补偿**（9 处）：`hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}`——字高约 19–21dp，上下各扩 14 → 有效触控高度 ≥47dp（≥44）。**hitSlop 是触控扩展，不是视觉尺寸**：不改 `minHeight`，头部高度不变，既有冒烟坐标不受影响。
   - 首页卡片按钮（`+` / 开始计时）：视觉 40dp + `hitSlop={4}` → 有效 48dp；两按钮视觉间距 12dp（圆心距 52dp > 48dp），触控区不重叠。
-  - 首页底部入口块：`minHeight: 56`，2 列网格。
+  - 首页入口行（2026-11-26 P2 前移到今日概览下方）：一排 5 项，每项 `minHeight: 56`、`flex:1`（360dp 屏约 60dp 宽），点击区 ≥48dp。
 - 触控目标与视觉尺寸的关系：热区不足时优先扩 hitSlop（不改布局），仍不足才改视觉尺寸。
 
 ## 5. 动效
@@ -105,8 +105,14 @@
    - 睡眠（`overview-sleep`）= 今天 `sleep` 时长合计，按本地自然日裁剪，进行中算到当前时刻，格式「X小时Y分」；
    - 换尿布（`overview-diaper`）= 今天 `diaper` 条数。
    - 计算在 `src/logic/overview.ts`（纯函数 + `tests/overview.test.ts`），数据经 store.refresh() 同一路径刷新。
-5. **活动卡片流**：按 `group_key` 分组（组顺序 = 组内最小 `sort_order`，见 `src/logic/groups.ts`），每组上方 13px textSecondary 小标题（喂养 / 睡眠 / 排便 / 补充剂 / 护理 / 健康 / 生长）。卡片 = 分组色圆底图标（44dp / 图标 24px）+ 活动名称（16px semibold）+ 上次距今 + 今天 · 最近24小时；没有记录时副行为「还没有记录，点 + 开始」（textMuted），图标圆底降透明度，**且第三行「今天 / 最近24小时」整行不渲染**（2026-11-24：那行只会是「今天 0 次 · 最近24小时 0 次」，与副行重复；判定抽成纯函数 `showStatsRow`，`tests/format.test.ts` 含负例）。
-6. **底部入口**：2 列小方块网格（搜索 / 更多记录项目 / 生长曲线 / 疫苗计划 / 历史记录），图标用 primaryText、文字用 textPrimary，每块 ≥56dp。（2026-11-25：原「全部活动」→「更多记录项目」、「全部记录」→「历史记录」，testID 与路由不变，见 §6.14。）
+5. **入口行（2026-11-26 P2（用户选择）前移）**：今日概览正下方一排 5 个图标按钮
+   （搜索 / 更多项目 / 生长曲线 / 疫苗计划 / 历史记录），图标在上、文字在下、
+   单行不换行；`flex:1` 平分宽度、`minHeight: 56`（点击区 ≥48dp），12px semibold
+   文字、图标 `primaryText`、文字 `textPrimary`、surface 底 + 发丝边框 + `radius.md`。
+   宽屏文案「更多项目」（无障碍标签保留完整「更多记录项目」）。testID 不变
+   `search-entry` / `home-all-activities-link` / `home-growth-link` /
+   `home-vaccines-link` / `home-timeline-link`；**底部原来的 2 列网格已删除**。
+6. **活动卡片流**：按 `group_key` 分组（组顺序 = 组内最小 `sort_order`，见 `src/logic/groups.ts`），每组上方 13px textSecondary 小标题（喂养 / 睡眠 / 排便 / 补充剂 / 护理 / 健康 / 生长）。卡片 = 分组色圆底图标（44dp / 图标 24px）+ 活动名称（16px semibold）+ 上次距今 + 今天 · 最近24小时；没有记录时副行为「还没有记录，点 + 开始」（textMuted），图标圆底降透明度，**且第三行「今天 / 最近24小时」整行不渲染**（2026-11-24：那行只会是「今天 0 次 · 最近24小时 0 次」，与副行重复；判定抽成纯函数 `showStatsRow`，`tests/format.test.ts` 含负例）。
 
 ## 6.2 生长曲线页结构（2026-11-22 第二轮，对应 `app/growth.tsx`）
 
@@ -166,7 +172,7 @@
    44dp 分类色圆底图标 + 活动名称（16px semibold）+ 单位小字（有单位时）。
 3. 整块都是点击热区（`activity-row-${id}` 挂在 Pressable 上），点任意位置进对应录入弹窗。
 
-## 6.5 录入表单的时间选择（2026-11-23，对应 `app/record/[typeId].tsx` + `src/components/DateTimeWheelSheet.tsx`）
+## 6.5 录入表单的时间选择与数量快捷值（2026-11-23；2026-11-26 加数量快捷值，对应 `app/record/[typeId].tsx` + `src/components/DateTimeWheelSheet.tsx`）
 
 **动机（用户真机反馈）**：旧实现点「今天 21:54」会先弹系统日期、再弹系统时钟（两步、
 配色是系统青绿，与 App 不搭），旁边还并排 -5 / -10 / -15 分钟快捷按钮，结束时间靠
@@ -211,6 +217,15 @@
    实现，testID（`wheel-sheet` / `wheel-overlay` / `wheel-cancel` / `wheel-title` /
    `wheel-confirm` / `wheel-preview` / `wheel-hint`）与本页行为均未变化。
 
+**数量快捷值（2026-11-26 P2（用户选择），数量框下方）**：`volume` 且单位为
+ml 的内置奶量项目显示一排快捷按钮（`amount-preset-N`，文案「N ml」）：
+配方奶 / 母乳瓶喂 / 挤奶 60 / 90 / 120 / 150 / 180，喝水 30 / 60 / 90 / 120。
+按钮 `flexGrow:1`、`minHeight:48`（点击区 ≥48dp）、`radius.md` + 发丝边框；
+未选中 = surface 底 + textPrimary 文字，当前值等于该档 = `primary` 填充 +
+`onPrimary` 文字（primary 只作填充，不作小字色）。点一下把数值填进 `field-amount`，
+之后仍可手改；新增与编辑都显示。其他类型（含用户自定义 `volume` 类型）
+不显示。规则唯一权威 `src/logic/amountPresets.ts`（单测含负例）。
+
 ## 6.6 首页显示哪些项目页（2026-11-23；2026-11-25 由「项目管理」改名，对应 `app/activity-types.tsx`）
 
 1. **顶部**：返回（`activity-types-back`，hitSlop 补偿）+ 标题「首页显示哪些项目」（`activity-types-title`）。
@@ -244,6 +259,9 @@
    长按弹自绘确认弹窗（§6.8）「删除这条记录？」→ 软删 + 撤销条（`undo-bar` / `undo-button`，
    与时间轴共用 `src/components/UndoBar.tsx`，逻辑在 store）。首屏 200 条
    （`TYPE_RECORDS_PAGE_SIZE`），底部「加载更多」按 offset 追加；空状态「还没有记录」。
+   **操作提示行（2026-11-26 P2（用户选择））**：列表非空时，标题栏下方常驻一行
+   12px `textSecondary` 小字「点一下修改，长按可以删除」（`list-hint-records`）；
+   空列表不显示。文案常量在 `src/logic/listHint.ts`，三个列表页共用。
 2. **入口**：首页卡片主体（`card-{id}-open`）→ 列表；更多记录项目页（当时叫「全部活动」）方块右上角 44dp
    图标按钮（`activity-list-{id}`）→ 列表（点方块本身仍是新增记录）；生长曲线
    历史行右侧「编辑」（`growth-history-edit-{recordId}`）→ 编辑表单；时间轴日卡
@@ -388,6 +406,11 @@ all-activities / activity-types / search / data / settings / about / mine / prof
    点击后走自绘 `ConfirmDialog`（§6.8）。目标日期用底部滚轮（§6.10 的
    `DateWheelSheet`，多传年份区间与 `allowFuture`）。
 
+**操作提示行（2026-11-26 P2（用户选择））**：列表非空（有可长按删除的横条行）时，
+标题栏下方常驻一行 12px `textSecondary` 小字「点一下修改，长按可以删除」
+（`list-hint-countdown`）；空列表不显示，只有置顶大卡时也不显示（没有长按目标）。
+文案常量在 `src/logic/listHint.ts`，三个列表页共用。
+
 **约束**：
 
 - 只使用既有 token（bg / surface / sunken / border / textPrimary / textSecondary /
@@ -419,6 +442,9 @@ all-activities / activity-types / search / data / settings / about / mine / prof
 4. **空态**：13px `textMuted`，一行说明「还没有备忘录。点右下角 ＋ 记一条。」。
 5. **删除**：长按 → 自绘 `ConfirmDialog`（§6.8，红色「删除」）→ 软删 → `UndoBar`
    （与倒数日 / 记录删除同一份组件与 testID）。
+6. **操作提示行（2026-11-26 P2（用户选择））**：列表非空时，标题栏下方常驻一行
+   12px `textSecondary` 小字「点一下修改，长按可以删除」（`list-hint-notes`）；
+   空列表不显示。文案常量在 `src/logic/listHint.ts`，三个列表页共用。
 
 **新增 / 编辑页**（`note-edit-screen`）：头部同 §6.12 编辑页（返回 + 居中标题 +
 48dp 占位）。标题输入框沿用 `radius.md` + 发丝边框 + 最小高 48，16px；
@@ -488,8 +514,8 @@ all-activities / activity-types / search / data / settings / about / mine / prof
 
 | 旧名 | 新名 | 位置 |
 |---|---|---|
-| 全部活动 | 更多记录项目 | 首页底部入口 / 页面标题（`app/all-activities.tsx`） |
-| 全部记录 | 历史记录 | 首页底部入口 / 页面标题（`app/timeline.tsx`） |
+| 全部活动 | 更多记录项目 | 首页入口行 / 页面标题（`app/all-activities.tsx`）；2026-11-26 P2 按钮文字缩短为「更多项目」，无障碍标签与页标题仍为「更多记录项目」 |
+| 全部记录 | 历史记录 | 首页入口行 / 页面标题（`app/timeline.tsx`） |
 | 项目管理 | 首页显示哪些项目 | 「我的」入口 / 页面标题（`app/activity-types.tsx`） |
 | 数据（导出 / 导入） | 备份与恢复 | 「我的」入口 / 页面标题（`app/data.tsx`） |
 | 首页设置 | 首页显示哪些项目 | 各处引用（原 §4.2 表格 / §4.12 页面配置行） |
@@ -585,7 +611,7 @@ all-activities / activity-types / search / data / settings / about / mine / prof
     仍照常写入（数据保留）。
 16. 易用性第一批（§6.14）版式 —— 「我的」列表行最小高 56dp、图标 + 文字 + `chevron-right`，
     不再用红色居中文字当入口；生长曲线记录按钮最小高 48dp、项目被删时置灰并提示；
-    技术信息只在关于页最底部；首页底部入口名为「更多记录项目 / 历史记录」。
+    技术信息只在关于页最底部；首页入口行名为「更多项目 / 历史记录」。
     机器守卫：`scripts/smoke-android.sh` 的 `[7]` / `[11e3]` 改为经「我的 → 关于」读取
     `db-user-version` / `db-record-count`（断言数值不变），并新增 `mine-profile-link` 与
     关于页 `db-user-version` 的存在性断言。

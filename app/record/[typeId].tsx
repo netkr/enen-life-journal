@@ -48,6 +48,7 @@ import {
   updateRecord,
 } from '../../src/db/queries.ts';
 import type { ActivityTypeRow, RecordRow } from '../../src/db/types.ts';
+import { amountPresets } from '../../src/logic/amountPresets.ts';
 import { fmtNum, formatClock, lastValueText } from '../../src/logic/format.ts';
 import {
   formatEndLabel,
@@ -220,6 +221,11 @@ export default function RecordModal() {
   const metricKind = type.metric_kind;
   const amountUnit = metricKind === 'volume' ? (type.unit ?? 'ml') : type.unit;
   const timeLabel = metricKind === 'duration' ? '开始时间' : '时间';
+  // 数量快捷值（2026-11-26 P2）：只有内置的 ml 奶量类项目有候选，其他类型为空
+  // 数组（含用户自定义 volume 类型），界面整排不渲染。规则在
+  // src/logic/amountPresets.ts（单测 tests/amountPresets.test.ts）。
+  const presets = amountPresets(type.id, metricKind, amountUnit);
+  const currentAmount = parseNonNegativeNumber(amountText);
 
   const onDelete = () => {
     if (recordId === undefined) return;
@@ -420,6 +426,38 @@ export default function RecordModal() {
                   { backgroundColor: tokens.surface, borderColor: tokens.border, color: tokens.textPrimary },
                 ]}
               />
+              {/* 快捷值：点一下把数值填进输入框，之后仍可手动改。当前值与某个
+                  快捷值相等时该按钮高亮（primary 填充 + onPrimary 文字）。 */}
+              {presets.length > 0 && (
+                <View style={styles.presetRow}>
+                  {presets.map((p) => {
+                    const selected = currentAmount === p;
+                    return (
+                      <Pressable
+                        key={p}
+                        testID={`amount-preset-${p}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`数量 ${p} ${amountUnit}`}
+                        accessibilityState={{ selected }}
+                        onPress={() => setAmountText(String(p))}
+                        style={[
+                          styles.presetBtn,
+                          selected
+                            ? { backgroundColor: tokens.primary, borderColor: tokens.primary }
+                            : { backgroundColor: tokens.surface, borderColor: tokens.border },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.presetText,
+                            { color: selected ? tokens.onPrimary : tokens.textPrimary },
+                          ]}>
+                          {`${p} ${amountUnit}`}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
             </>
           )}
 
@@ -613,6 +651,28 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     fontSize: fontSize.lg,
+  },
+  presetRow: {
+    // 一排快捷值（5 个约 60dp；极窄屏允许换行，不挤压文字）
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+  },
+  presetBtn: {
+    flexGrow: 1,
+    flexBasis: 0,
+    minWidth: 56,
+    minHeight: 48, // ≥48dp 点击区（DESIGN.md §4）
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xs,
+  },
+  presetText: {
+    fontSize: fontSize.md,
+    fontWeight: fontWeight.semibold,
+    fontVariant: ['tabular-nums'],
   },
   error: {
     fontSize: fontSize.md,

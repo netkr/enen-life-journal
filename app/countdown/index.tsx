@@ -29,6 +29,7 @@ import {
   resolveCountdownHero,
   type CountdownItem,
 } from '../../src/logic/countdown.ts';
+import { LIST_HINT_TEXT } from '../../src/logic/listHint.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { fontSize, fontWeight, radius, spacing } from '../../src/theme/tokens.ts';
 import { useTokens } from '../../src/theme/useTokens.ts';
@@ -121,6 +122,15 @@ export default function CountdownScreen() {
           <Text style={[styles.addText, { color: tokens.primaryText }]}>+ 新增</Text>
         </Pressable>
       </View>
+
+      {/* 操作提示行（2026-11-26 P2）：列表非空时顶部常驻一行小字。
+          条件用 rows（可长按删除的横条行）而不是 items：只有置顶大卡时没有
+          长按目标，提示会产生误导。文案与其他两个列表页共用同一常量。 */}
+      {rows.length > 0 && (
+        <Text testID="list-hint-countdown" style={[styles.listHint, { color: tokens.textSecondary }]}>
+          {LIST_HINT_TEXT}
+        </Text>
+      )}
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {error !== null && (
@@ -243,6 +253,11 @@ const styles = StyleSheet.create({
   content: {
     paddingBottom: spacing.xxl,
     gap: spacing.md,
+  },
+  listHint: {
+    fontSize: fontSize.xs,
+    marginTop: -spacing.xs,
+    marginBottom: spacing.sm,
   },
   error: {
     fontSize: fontSize.md,

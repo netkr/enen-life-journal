@@ -23,6 +23,7 @@ import { ConfirmDialog } from '../../src/components/ConfirmDialog.tsx';
 import { UndoBar } from '../../src/components/UndoBar.tsx';
 import { getDb } from '../../src/db/expoAdapter.ts';
 import { listNotes } from '../../src/db/queries.ts';
+import { LIST_HINT_TEXT } from '../../src/logic/listHint.ts';
 import {
   noteDisplayTitle,
   notePreview,
@@ -108,6 +109,14 @@ export default function NotesScreen() {
         </Text>
         <View style={styles.topBarSpacer} />
       </View>
+
+      {/* 操作提示行（2026-11-26 P2）：列表非空时顶部常驻一行小字，空列表不显示。
+          文案与其他两个列表页共用 src/logic/listHint.ts 的同一常量。 */}
+      {items.length > 0 && (
+        <Text testID="list-hint-notes" style={[styles.listHint, { color: tokens.textSecondary }]}>
+          {LIST_HINT_TEXT}
+        </Text>
+      )}
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {error !== null && (
@@ -217,6 +226,10 @@ const styles = StyleSheet.create({
     // 底部留出 FAB（56 + 20 边距）的空白，避免最后一张卡被遮住
     paddingBottom: spacing.xxxl * 3,
     gap: spacing.md,
+  },
+  listHint: {
+    fontSize: fontSize.xs,
+    marginBottom: spacing.sm,
   },
   error: {
     fontSize: fontSize.md,

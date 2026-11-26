@@ -253,17 +253,21 @@
    - 计算是纯函数 `src/logic/overview.ts`（单测 `tests/overview.test.ts`）；数据获取在 `queries.listOverviewRecords` + store，沿用现有 summaries 的刷新路径。
 3. **进行中计时条**（仅有进行中记录时出现）：图标 + "正在睡觉" + `HH:MM:SS` + 结束按钮。
 4. ~~**备份提醒条**（`home-backup-reminder`，2026-11-25 新增）~~ —— **2026-11-26 取消（用户真机反馈）**：首页不再显示「该备份了」提醒条，`src/logic/backupReminder.ts` 与 `tests/backupReminder.test.ts` 已一并删除；导出入口仍在「我的 → 备份与恢复」，导出时照常写 `settings.lastExportAt`（既有数据保留）。
-5. **活动卡片流**：每个启用的活动一张卡，**按分组呈现**（见 §4.2「首页按分组呈现」），内容（`[借鉴]`）：
+5. **入口行（2026-11-26 P2（用户选择）前移）**：**今日概览正下方**一排 5 个图标按钮（搜索 / 更多项目 / 生长曲线 / 疫苗计划 / 历史记录），图标在上、文字在下、单行不换行。每项 `flex:1` 平分宽度、最小高 56dp（点击区 ≥48dp）；文字 12px，窄屏下按钮文案缩短（「更多记录项目」→「更多项目」，无障碍标签仍是完整名称）。testID 不变：`search-entry` / `home-all-activities-link` / `home-growth-link` / `home-vaccines-link` / `home-timeline-link`。**页面底部原来的 2 列入口网格已删除**，避免两处重复；目标用户不需要滑到底才找得到入口。
+6. **活动卡片流**：每个启用的活动一张卡，**按分组呈现**（见 §4.2「首页按分组呈现」），内容（`[借鉴]`）：
    - 主标题：**活动名称**（16px semibold）——修复原卡片没有名称、只能靠图标辨认的可用性缺陷。
    - 副行 1：`上次距今`（如"133天前"）+ 括号内的上次详情（"（两侧 6 分钟）"/"（80 ml）"）；没有记录时显示「还没有记录，点 + 开始」（textMuted 弱化，图标圆底降透明度）。
    - 副行 2：`今天：N 次` · `最近24小时：N 次`（数值型显示合计值）——**没有记录时整行不渲染**（避免与副行 1 的「还没有记录」重复；判定见 `src/logic/format.ts` 的 `showStatsRow`，`tests/format.test.ts` 含负例）。
    - 右侧：开始计时（duration 类型）与圆形 `+` 快捷按钮 → 直接弹出该类型的快速录入（时间默认"现在"，可改）；两按钮都用分类色浅底（`group.tint`）+ 分类深色图标（`group.deep`），视觉 40dp + hitSlop 4 = 有效 48dp，间距 12dp 不重叠。
-6. **底部入口**：2 列小方块网格（搜索 / 更多记录项目 / 生长曲线 / 疫苗计划 / 历史记录），每块 = 图标（magnify / view-grid-outline / chart-line / needle / timeline-text-outline）+ 文字（textPrimary），图标 primaryText，每块 ≥56dp 高。**名称（2026-11-25 改）**：原「全部活动」改为「更多记录项目」（`home-all-activities-link`），原「全部记录」改为「历史记录」（`home-timeline-link`）；testID 与路由不变。
 
 **快捷录入交互**`[建议]`
 - 默认时间 = 现在；时间用**底部滚轮面板**（内置日期 / 时 / 分选择器）改。
 - 记住上次输入值（上次 80ml → 预填 80ml），一次点击即完成。
 - 保存后卡片立即更新，无需刷新页面。
+- **数量快捷值（2026-11-26 P2（用户选择））**：数量框下方给一排快捷按钮，点一下把数值填进输入框（仍可手动改），当前值等于某档时该按钮高亮；新增与编辑记录都显示，按钮文案「N ml」，testID `amount-preset-N`。规则唯一权威是纯函数 `src/logic/amountPresets.ts`（`tests/amountPresets.test.ts` 覆盖每种内置类型与自定义类型的负例）：
+  - 配方奶 / 母乳瓶喂 / 挤奶：60 / 90 / 120 / 150 / 180 ml；
+  - 喝水：30 / 60 / 90 / 120 ml；
+  - 其他类型（**包括用户自定义的 `volume` 类型**）：不显示快捷值。自定义类型的单位和量级由用户决定，套用奶量档位会给出不合适的建议值。
 
 **录入表单的时间选择（2026-11-23 第五轮实施：底部滚轮面板）**
 
@@ -299,7 +303,7 @@
 
 **实施状态（2026-11-22 首页改版第一轮已交付）**
 
-- 结构：头区 → 进行中计时条 → 今日概览卡 → 分组卡片流 → 2 列入口网格；其他页面本轮只随 token 换色，结构改动留到第二轮。
+- 结构：头区 → 进行中计时条 → 今日概览卡 → 入口行（2026-11-26 P2 前移；原为页面底部的 2 列网格）→ 分组卡片流；其他页面本轮只随 token 换色，结构改动留到第二轮。
 - 今日概览：`src/logic/overview.ts`（`computeOverview` / `formatSleepText` / `localDayRange`，单测 `tests/overview.test.ts` 覆盖正常合计 / 跨零点裁剪 / 进行中 / 排除 water·pump / 无记录为 0 / 时间倒置负例）；数据访问 `queries.listOverviewRecords`（只取 formula / breastmilk_bottle / sleep / diaper 四类，值参数化），经 `store.refresh()` 与 summaries 同一路径刷新。
 - 分组：`src/logic/groups.ts`（`groupHomeTypes` / `groupLabelFor`，单测 `tests/groups.test.ts`）。
 - 卡片：主标题改为活动名称；副行 1 = 上次距今，副行 2 = 今天 · 最近24小时（两个口径与 testID 不变，冒烟按 `card-formula-today` 解析「今天 N ml」）。
@@ -331,6 +335,7 @@
 
 - 编辑表单本来就能改全部字段并软删，但唯一入口是「首页 → 历史记录（当时叫「全部记录」）→ 展开某天 → 点某条」，路径太深。本轮新增**单项目记录列表** `app/records/[typeId].tsx`（`type-records-screen`）：按本地自然日分组倒序、首屏 200 条 + 「加载更多」，点一行进编辑表单，长按一行弹「删除这条记录？」确认后软删并显示撤销条（复用时间轴同一套 store 软删 / 撤销与 `src/components/UndoBar.tsx`）。数据走 `queries.listRecordsByType` / `countRecordsByType`（分页参数校验 + 负例单测 `tests/typeRecordsDb.test.ts`），分组与文案在 `src/logic/typeRecords.ts`（`tests/typeRecords.test.ts`）。
 - 入口：首页卡片主体（`card-{id}-open`）、更多记录项目页（当时叫「全部活动」）方块右上角 44dp 按钮（`activity-list-{id}`）、生长曲线历史行「编辑」（`growth-history-edit-{recordId}`）；时间轴保持默认收起，收起时每天多一行提示「点开查看明细，可修改或删除」。
+- **操作提示行（2026-11-26 P2（用户选择））**：单项目记录列表非空时，标题栏下方常驻一行 12px `textSecondary` 小字「点一下修改，长按可以删除」（`list-hint-records`）；空列表不显示。三个列表页（记录 / 倒数日 / 备忘录）共用同一文案常量 `src/logic/listHint.ts`。
 - 新增保存后首页底部提示条 `saved-bar`（修改 / 撤销，5 秒自动消失，不拦截下层点击）；编辑表单标题带日期时间，删除前二次确认。
 - 结构细节与热区见 `docs/DESIGN.md` §6.7。
 
@@ -601,6 +606,11 @@
 3. **新增 / 编辑页**：标题、目标日期（年 / 月 / 日滚轮，可往后选 10 年）、
    「起始日算第 1 天」开关、「置顶」开关、保存、删除。
 
+**操作提示行（2026-11-26 P2（用户选择））**：列表非空（有可长按删除的横条行）时，
+标题栏下方常驻一行 12px `textSecondary` 小字「点一下修改，长按可以删除」
+（`list-hint-countdown`）；空列表不显示。只有置顶大卡、没有横条行时也不显示
+（此时没有长按目标）。文案与另外两个列表页共用 `src/logic/listHint.ts`。
+
 **计数口径（唯一权威，实现 `src/logic/countdown.ts`，全部有单测与负例）**
 
 - 全部按**本地自然日**计算（不受时分影响），日期差复用 `age.ts` 的 `ymdDayNumber`
@@ -648,6 +658,9 @@
 
 点击一行进编辑页，长按一行 → 自绘确认框（红色「删除」）→ 软删 → 5 秒撤销条；
 右下角「＋」进新增页。空态提示「还没有备忘录。点右下角 ＋ 记一条。」。
+**操作提示行（2026-11-26 P2（用户选择））**：列表非空时，标题栏下方常驻一行
+12px `textSecondary` 小字「点一下修改，长按可以删除」（`list-hint-notes`）；空列表
+不显示。文案与另外两个列表页共用 `src/logic/listHint.ts`。
 排序**直接用 `listNotes` 的顺序：最近修改在前**（`updated_at` 倒序，同值按
 `created_at` 倒序、`id` 升序，因此顺序确定）。
 

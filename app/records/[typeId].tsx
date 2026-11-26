@@ -29,6 +29,7 @@ import {
 } from '../../src/db/queries.ts';
 import type { ActivityTypeRow, RecordRow } from '../../src/db/types.ts';
 import { formatClock } from '../../src/logic/format.ts';
+import { LIST_HINT_TEXT } from '../../src/logic/listHint.ts';
 import {
   dayHeading,
   groupRecordsByDay,
@@ -168,6 +169,14 @@ export default function TypeRecordsScreen() {
         <View style={styles.topBarSpacer} />
       </View>
 
+      {/* 操作提示行（2026-11-26 P2）：列表非空时顶部常驻一行小字，空列表不显示。
+          文案与其他两个列表页共用 src/logic/listHint.ts 的同一常量。 */}
+      {records.length > 0 && (
+        <Text testID="list-hint-records" style={[styles.listHint, { color: tokens.textSecondary }]}>
+          {LIST_HINT_TEXT}
+        </Text>
+      )}
+
       {/* 撤销条：软删 / 撤销逻辑全在 store（与时间轴共用 UndoBar） */}
       {undoId !== null && <UndoBar onUndone={reload} />}
 
@@ -263,6 +272,11 @@ const styles = StyleSheet.create({
   },
   topBarSpacer: {
     minWidth: 64,
+  },
+  listHint: {
+    fontSize: fontSize.xs,
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.sm,
   },
   error: {
     fontSize: fontSize.md,

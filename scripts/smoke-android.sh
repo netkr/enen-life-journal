@@ -5,7 +5,8 @@
 # baby profile to real expo-sqlite (emulator: pm clear every run so the
 # first-run flow is always exercised; physical device: state-aware, NEVER
 # pm clear), home renders the hero + the 12-card activity stream, a real quick
-# record (formula 100 ml) lands in the DB and refreshes the card stats, and the
+# record (formula 120 ml picked through amount-preset-120) lands in the DB and
+# refreshes the card stats, and the
 # sleep timer starts/stops with the ongoing bar appearing and disappearing
 # (the ticking bar is verified via a raw-screencap pixel diff: measured 3/3,
 # the per-second setText keeps uiautomator from ever reaching idle, so no dump
@@ -1125,6 +1126,27 @@ if ! assert_no_clickable_in_status_bar "home"; then
   exit 1
 fi
 
+# --- [7b] 2026-11-26 P2: 首页入口行前移到今日概览正下方 -------------------------
+# 目标用户不需要滑到底才找得到 搜索 / 更多项目 / 生长曲线 / 疫苗计划 / 历史记录。
+# 这里不滚动、直接在当前 dump（首页顶部）里逐个要求节点完整可见；旧布局把这些
+# 入口放在 12 张卡片之后，同一条断言必然 FAIL —— 因此它就是「前移生效」的证明。
+for entry_id in search-entry home-all-activities-link home-growth-link home-vaccines-link home-timeline-link; do
+  if ! visible_center_match "$entry_id" >/dev/null; then
+    echo "FAIL: $entry_id 在首页顶部不滚动时不可见（入口行必须紧跟今日概览）" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+done
+echo "      home entries visible WITHOUT scrolling (all 5, below TodayOverview): OK"
+if [ "${SMOKE_NIGHT:-}" = "1" ]; then
+  shot_home_entries="$SHOT_DIR/p2-home-dark.png"
+else
+  shot_home_entries="$SHOT_DIR/p2-home.png"
+fi
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-p2-home.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-p2-home.png "$shot_home_entries" >/dev/null
+echo "      home entries evidence: $shot_home_entries"
+
 # STATE-AWARE guard (matters on a reused physical device): a pre-existing
 # ongoing record would (a) make [10] pop the "先结束上一条?" Alert instead of
 # starting a timer and (b) shift the card layout so the 12th card falls off
@@ -1389,8 +1411,8 @@ if [ "$back_done" -ne 1 ]; then
 fi
 echo "      back at top (home-hero fully visible); card-formula-add / card-sleep-start visible: OK"
 
-# --- [9/13] quick record: formula +100 ml via the modal ---
-echo "[9/13] quick record: formula 100 ml via modal ..."
+# --- [9/13] quick record: formula +120 ml via the amount preset ---
+echo "[9/13] quick record: formula 120 ml via amount-preset-120 ..."
 # Today's formula amount BEFORE the new record (for the state-aware delta
 # assert on a reused device; on the fresh emulator path it is 0).
 # 2026-11-24: an EMPTY card no longer renders the stats row at all (the
@@ -1430,36 +1452,39 @@ if ! assert_no_clickable_in_status_bar "record modal (quick-add)"; then
   exit 1
 fi
 
-tap_testid field-amount
-sleep 1
-"$adb_bin" -s "$serial" shell input text 100
-sleep 1
-# BACK only hides the IME (it is guaranteed open after typing); verify it is
-# really gone before dumping/tapping, because a lingering IME window would
-# swallow the tap aimed at the save button.
-"$adb_bin" -s "$serial" shell input keyevent 4
-ime_closed=0
-for attempt in 1 2 3; do
-  sleep 2
-  shown="$("$adb_bin" -s "$serial" shell dumpsys input_method 2>/dev/null | grep -c 'mInputShown=true' || true)"
-  if [ "$shown" = "0" ]; then
-    ime_closed=1
-    break
+# 2026-11-26 P2: 数量快捷值。点 amount-preset-120 直接填入 120（不再手输），再
+# 断言 field-amount 的值确实是 120 —— 证明快捷值写进了输入框，而不只是画了按钮。
+preset_coords="$(scroll_until_visible amount-preset-120)" || { dump_fail_summary "$ui_xml"; exit 1; }
+for preset_value in 60 90 120 150 180; do
+  if ! assert_testid_exists "$ui_xml" "amount-preset-$preset_value"; then
+    echo "FAIL: formula 录入缺少快捷值 amount-preset-$preset_value" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
   fi
-  echo "      IME still shown (attempt $attempt), sending BACK again..."
-  "$adb_bin" -s "$serial" shell input keyevent 4
 done
-if [ "$ime_closed" -ne 1 ]; then
-  echo "FAIL: soft IME still shown after BACK x3 (it would cover the save button)" >&2
-  exit 1
-fi
-echo "      IME hidden: OK"
+echo "      amount presets 60/90/120/150/180 present: OK"
+read -r preset_x preset_y <<<"$preset_coords"
+echo "      tapping amount-preset-120 at ($preset_x, $preset_y) ..."
+"$adb_bin" -s "$serial" shell input tap "$preset_x" "$preset_y"
+sleep 1
 if ! fresh_dump; then exit 1; fi
-if ! assert_testid_exists "$ui_xml" record-form; then
-  echo "FAIL: record-form gone after hiding the IME (modal dismissed unexpectedly?)" >&2
+if ! assert_testid_text "$ui_xml" field-amount 120; then
+  echo "FAIL: 点 amount-preset-120 后 field-amount 不是 120" >&2
   dump_fail_summary "$ui_xml"
   exit 1
 fi
+echo "      amount-preset-120 -> field-amount 120: OK"
+# 证据截图：快捷值一排可见，且 120 高亮（输入框值 = 120）
+shot_presets="$SHOT_DIR/p2-amount-presets.png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-p2-presets.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-p2-presets.png "$shot_presets" >/dev/null
+echo "      amount presets evidence: $shot_presets"
+if ! assert_testid_exists "$ui_xml" record-form; then
+  echo "FAIL: record-form gone after tapping the amount preset" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+scroll_until_visible record-save >/dev/null || { dump_fail_summary "$ui_xml"; exit 1; }
 tap_testid record-save
 sleep 3
 if ! fresh_dump; then exit 1; fi
@@ -1472,10 +1497,10 @@ fi
 
 # The record must be in the DB AND the card stats must have refreshed.
 # - fresh/onboarding path (emulator): exactly the task-mandated check —
-#   card-formula-today goes from "今天 0 ml" to a text containing "100".
+#   card-formula-today goes from "今天 0 ml" to a text containing "120".
 # - reused-state path (physical device): existing records may already
-#   contribute to today's sum, so assert the exact +100 delta instead
-#   ("今天 100 ml" -> "今天 200 ml" is a CORRECT refresh there).
+#   contribute to today's sum, so assert the exact +120 delta instead
+#   ("今天 120 ml" -> "今天 240 ml" is a CORRECT refresh there).
 # AFTER the save the card HAS a record, so the stats row must be back: its
 # existence is asserted explicitly (both paths) before the value is parsed.
 if ! assert_testid_exists "$ui_xml" card-formula-today; then
@@ -1490,20 +1515,20 @@ if [ -z "$after_num" ]; then
   dump_fail_summary "$ui_xml"
   exit 1
 fi
-expected_num=$((before_num + 100))
+expected_num=$((before_num + 120))
 if [ "$after_num" -ne "$expected_num" ]; then
-  echo "FAIL: card-formula-today '$before_text' -> '$after_text', expected today amount $before_num + 100 = $expected_num" >&2
+  echo "FAIL: card-formula-today '$before_text' -> '$after_text', expected today amount $before_num + 120 = $expected_num" >&2
   dump_fail_summary "$ui_xml"
   exit 1
 fi
 if [ "$onboarding_ran" -eq 1 ]; then
-  if ! assert_testid_text "$ui_xml" card-formula-today 100; then
+  if ! assert_testid_text "$ui_xml" card-formula-today 120; then
     dump_fail_summary "$ui_xml"
     exit 1
   fi
-  echo "      card-formula-today contains 100 (record saved + stats refreshed): OK"
+  echo "      card-formula-today contains 120 (record saved + stats refreshed): OK"
 else
-  echo "      card-formula-today '$before_text' -> '$after_text' (+100, record saved + stats refreshed): OK"
+  echo "      card-formula-today '$before_text' -> '$after_text' (+120, record saved + stats refreshed): OK"
 fi
 
 # --- [10/13] sleep timer: start -> ongoing bar -> stop -> bar gone ---
@@ -1754,18 +1779,18 @@ fi
 echo "      home-hero width: ${hero_width}px (bounds: $hero_bounds) OK"
 
 # --- [11b/13] timeline (M2c): entry -> today's day-card -> summary -> expand -> edit -> delete/undo ---
-# The link sits BELOW the 12-card stream and may be off-screen (RN ScrollView
-# keeps off-screen children in the dump with out-of-viewport bounds), so scroll
-# down until it is VISIBLE; every tap coordinate is dump-parsed, swipes use
-# proportions of the measured screen size. The timeline page has no persistent
-# animation, so plain dumps work here (the [10] exception does not apply).
+# 2026-11-26 P2 前，入口在 12 张卡片之下、可能需要滚动；现在入口行在今日概览
+# 正下方（页面顶部即可见），scroll_until_visible 一般立即返回。仍保留滚动循环
+# 以兼容前面步骤留下的滚动位置；每一步坐标都由 dump bounds 解析，滑动手势按
+# 实测屏幕比例，不写死像素。时间轴页没有持续动画，普通 dump 可用（[10] 的例外
+# 不适用）。
 echo "[11b/13] timeline: home-timeline-link -> /timeline ..."
 case "${before_num:-}" in
   ''|*[!0-9]*) before_num=0 ;;
 esac
-# State-aware totals for today's formula summary (ml): [9] inserted a 100 ml
-# record; editing it to 150 ml shifts the total by +50.
-formula_total_before=$((before_num + 100))
+# State-aware totals for today's formula summary (ml): [9] inserted a 120 ml
+# record via the amount preset; editing it to 150 ml shifts the total by +30.
+formula_total_before=$((before_num + 120))
 formula_total_after=$((before_num + 150))
 
 link_coords=""
@@ -1819,7 +1844,7 @@ if ! assert_testid_exists "$ui_xml" "day-card-$today_ymd"; then
 fi
 echo "      day-card-$today_ymd present: OK"
 
-# The quick-recorded 100 ml formula must appear in today's per-type summary
+# The quick-recorded 120 ml formula must appear in today's per-type summary
 # (multi-line Text -> flattened-text assert; "contains" semantics per spec).
 summary_text="$(text_of_testid_flat "day-summary-$today_ymd")"
 if [ -z "$summary_text" ] || ! grep -qF -- "$formula_total_before" <<<"$summary_text"; then
@@ -1855,7 +1880,7 @@ echo "      timeline day-card evidence: $shot_timeline"
 # Tap the formula record's row (the node carries BOTH the rec-<id> testID and
 # the row text; matching by text keeps this state-aware on a reused device
 # where several formula records may exist). Its amount = whatever the row
-# shows; on the fresh path that is exactly the 100 ml from [9].
+# shows; on the fresh path that is exactly the 120 ml from [9].
 rec_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' |
   grep -E 'resource-id="rec-[a-z0-9-]+"' | grep -F '配方奶' | head -1)"
 if [ -z "$rec_node" ]; then
@@ -1968,7 +1993,7 @@ if [ -z "$summary_text" ] || ! grep -qF -- "$formula_total_after" <<<"$summary_t
   exit 1
 fi
 # Negative check only where it cannot collide with the expected value: on the
-# fresh path the old total is exactly 100 and the new one 150.
+# fresh path the old total is exactly 120 and the new one 150.
 if [ "$onboarding_ran" -eq 1 ] && grep -qF -- "$formula_total_before" <<<"$summary_text"; then
   echo "FAIL: day-summary-$today_ymd '$summary_text' still contains $formula_total_before after the edit" >&2
   dump_fail_summary "$ui_xml"
@@ -2090,8 +2115,7 @@ hide_ime_or_fail() {
 # 身高/体重/头围等非首页活动没有首页卡片，这里是它们唯一的录入入口。
 echo "[11c/13] all-activities: home-all-activities-link -> activity-row-weight -> 9.5 kg ..."
 # [11b] ended on the timeline; go home first (back link is dump-parsed).
-# Home was left SCROLLED to the bottom in [11b] (that swipe revealed the
-# timeline link), so scroll back up until the hero is visible again.
+# 入口行已前移到首页顶部（2026-11-26 P2），仍统一先回顶部再定位。
 if has_testid timeline-screen; then
   tap_testid timeline-back
   sleep 3
@@ -2150,6 +2174,13 @@ if ! assert_testid_exists "$ui_xml" field-amount; then
   exit 1
 fi
 echo "      record-form + field-amount present (weight, unit kg): OK"
+# 负例（2026-11-26 P2）：体重是 measure/kg，不是 ml 奶量类项目，不能出现快捷值。
+if ! assert_testid_absent "$ui_xml" amount-preset-60; then
+  echo "FAIL: 体重录入（measure/kg）不应显示 ml 快捷值 amount-preset-60" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      no amount presets for weight (measure/kg): OK"
 
 # status-bar guard: record modal opened from all-activities
 if ! assert_no_clickable_in_status_bar "record modal (from all-activities)"; then
@@ -2199,7 +2230,7 @@ sleep 3
 if ! fresh_dump; then
   exit 1
 fi
-# home was scrolled to the entry links before the push — scroll back to top
+# home position may vary after the previous steps — still scroll back to top
 scroll_home_to_top || { dump_fail_summary "$ui_xml"; exit 1; }
 if ! assert_testid_exists "$ui_xml" home-hero; then
   echo "FAIL: all-activities-back did not return to home" >&2
@@ -2412,7 +2443,7 @@ sleep 3
 if ! fresh_dump; then
   exit 1
 fi
-# home was scrolled to the entry links before the push — scroll back to top
+# home position may vary after the previous steps — still scroll back to top
 scroll_home_to_top || { dump_fail_summary "$ui_xml"; exit 1; }
 if ! assert_testid_exists "$ui_xml" home-hero; then
   echo "FAIL: growth-back did not return to home" >&2
@@ -3739,7 +3770,7 @@ sleep 2
 if ! fresh_dump; then
   exit 1
 fi
-# home was scrolled to the entry links before the push — scroll back to top
+# home position may vary after the previous steps — still scroll back to top
 scroll_home_to_top || { dump_fail_summary "$ui_xml"; exit 1; }
 if ! assert_testid_exists "$ui_xml" home-hero; then
   echo "FAIL: vaccines-back did not return to home (home-hero missing)" >&2
@@ -3782,6 +3813,22 @@ if [ "$rec_row_count" -lt 1 ]; then
   exit 1
 fi
 echo "      type-records-screen + title 配方奶记录 + $rec_row_count rows: OK"
+
+# 2026-11-26 P2：列表非空时顶部常驻一行操作提示（三个列表页共用同一文案）。
+if ! assert_testid_exists "$ui_xml" list-hint-records; then
+  echo "FAIL: 单项目记录列表（非空）没有操作提示行 list-hint-records" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_text "$ui_xml" list-hint-records 长按; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      list-hint-records present (non-empty list): OK"
+shot_records_hint="$SHOT_DIR/p2-records-hint.png"
+"$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-p2-records-hint.png
+"$adb_bin" -s "$serial" pull /sdcard/enen-smoke-p2-records-hint.png "$shot_records_hint" >/dev/null
+echo "      records hint evidence: $shot_records_hint"
 
 # 证据截图 1/5：从首页卡片进入的单项目记录列表
 shot_type_list="$OUT_DIR/edit-type-list.png"
@@ -4206,7 +4253,13 @@ if [ "$device_kind" = "emulator" ]; then
     dump_fail_summary "$ui_xml"
     exit 1
   fi
-  echo "      countdown empty state (no 出生第): OK"
+  # 2026-11-26 P2：空列表不显示操作提示行（有内容才显示）。
+  if ! assert_testid_absent "$ui_xml" list-hint-countdown; then
+    echo "FAIL: 倒数日空状态时不应显示 list-hint-countdown" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  echo "      countdown empty state (no 出生第, no list hint): OK"
 else
   echo "NOTE: 物理设备 -> 跳过「新建前为空状态」断言（可能已有用户自建条目）"
 fi
@@ -4289,6 +4342,17 @@ if [ "$row_days_text" != "10" ]; then
   exit 1
 fi
 echo "      new countdown row: '$row_title_text' / $row_days_text 天: OK (target $countdown_target)"
+# 2026-11-26 P2：列表非空后操作提示行出现（空→有 的负例已在上面的空状态断言）。
+if ! assert_testid_exists "$ui_xml" list-hint-countdown; then
+  echo "FAIL: 倒数日列表非空后没有操作提示行 list-hint-countdown" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+if ! assert_testid_text "$ui_xml" list-hint-countdown 长按; then
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
+echo "      list-hint-countdown present after adding a row: OK"
 shot_countdown_new="$OUT_DIR/countdown-with-row.png"
 "$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-countdown2.png
 "$adb_bin" -s "$serial" pull /sdcard/enen-smoke-countdown2.png "$shot_countdown_new" >/dev/null
@@ -4422,6 +4486,13 @@ else
     dump_fail_summary "$ui_xml"
     exit 1
   fi
+  # 2026-11-26 P2：空列表不显示操作提示行。
+  if ! assert_testid_absent "$ui_xml" list-hint-notes; then
+    echo "FAIL: [11l] 备忘录空列表时不应显示 list-hint-notes" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  echo "      notes empty state (no list hint): OK"
   assert_no_clickable_in_status_bar "notes" || { dump_fail_summary "$ui_xml"; exit 1; }
 
   # 空输入保存 → 页面内校验错误（不写库）
@@ -4544,6 +4615,18 @@ else
     exit 1
   fi
   echo "      note row id=$note1_id title=SmokeNote1 (body first line used as title): OK"
+
+  # 2026-11-26 P2：列表非空后操作提示行出现（空→有的负例见空状态断言）。
+  if ! assert_testid_exists "$ui_xml" list-hint-notes; then
+    echo "FAIL: [11l] 备忘录列表非空后没有操作提示行 list-hint-notes" >&2
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  if ! assert_testid_text "$ui_xml" list-hint-notes 长按; then
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+  echo "      list-hint-notes present after the first note: OK"
 
   # 再建一条：标题 SmokeT / 正文 SmokeB（最近修改的排在最前）
   tap_testid_or_fail notes-add || exit 1
@@ -4772,4 +4855,4 @@ if [ -n "$fail_reason" ]; then
   exit 1
 fi
 
-echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page(+more-toggle+last-backup)/import/post-import-ongoing-bar-absent/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text)/search(entry->screen + initial guide + count '共 0 条' + zzzsmoke no-hit empty state + clear->guide + back)/vaccines(title+summary+disclaimer+source, $vaccine_row_count dose rows, back->home)/history-edit(card-open type-records-screen + $rec_row_count rows + long-press confirm + cancel + row->edit + timeline day-hint + growth-history-edit + saved-bar/saved-edit)/memo-countdown($countdown_note)/memo-notes($memo_notes_note) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 100, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete(confirm)/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, post-import mine re-read: $mine_guard_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, search: initial '$search_count_text' + guide + ASCII 'zzzsmoke' -> no-hit empty state, vaccines page: $vaccine_row_count dose rows visible, history-edit: type-records list $rec_row_count rows (long-press confirm 删除这条记录？ + cancel unchanged), saved-bar after 30 ml, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about/search/vaccines/memo/countdown/countdown-edit/notes), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / ${shot_search_init:-<none>} / ${shot_search_empty:-<none>} / $shot_vaccines / $shot_type_list / $shot_longpress / $shot_hint / $shot_growth_edit / $shot_saved / $shot"
+echo "PASS: install/launch/onboarding-or-state-aware/hero+age/disclaimer-banner/12-cards-via-union/quick-record/timer/timeline/all-activities-record/growth(+$growth_branch)+pixel-evidence/data-page(+more-toggle+last-backup)/import/post-import-ongoing-bar-absent/settings/theme-lum($lum_light1->$lum_dark->$lum_light2)/timeformat(12h+24h asserted)/about($about_version_text)/search(entry->screen + initial guide + count '共 0 条' + zzzsmoke no-hit empty state + clear->guide + back)/vaccines(title+summary+disclaimer+source, $vaccine_row_count dose rows, back->home)/history-edit(card-open type-records-screen + $rec_row_count rows + long-press confirm + cancel + row->edit + timeline day-hint + growth-history-edit + saved-bar/saved-edit)/memo-countdown($countdown_note)/memo-notes($memo_notes_note) OK - hero(${hero_width}px), cards union=12 (first dump: ${card_count_top}), formula-today contains 120, ongoing bar start/stop verified, timeline day-card+summary+expand+edit(150)+delete(confirm)/undo verified, weight 9.5 kg via all-activities, growth branch=$growth_branch (point count: $count_text, P50 pixels ${p50_count}px > ${p50_bound}px bound), export-json $json_n == mine-base($mine_record_base)+3, export-csv $csv_n files (>= 23), import $import_note, post-import mine re-read: $mine_guard_note, settings: dark bg luminance $lum_dark << light $lum_light1 (switch-back $lum_light2), timeline record '$tf_rec_text' under both time formats, about page: version shape + privacy + disclaimer + WHO source + status-bar guard, search: initial '$search_count_text' + guide + ASCII 'zzzsmoke' -> no-hit empty state, vaccines page: $vaccine_row_count dose rows visible, history-edit: type-records list $rec_row_count rows (long-press confirm 删除这条记录？ + cancel unchanged), saved-bar after 30 ml, home entries visible without scrolling (5), amount presets 60/90/120/150/180 (picked 120), list hints records/countdown/notes, status-bar guards OK (home/record-modal/timeline/all-activities/record-from-all-activities/growth/data/settings/about/search/vaccines/memo/countdown/countdown-edit/notes), logcat clean, screenshots: $shot_timeline / $shot_allact / ${shot_growth_nogender:-<none>} / $shot_growth / $shot_data / $shot_settings_light / $shot_settings_dark / $shot_tf12 / ${shot_about:-<none>} / ${shot_search_init:-<none>} / ${shot_search_empty:-<none>} / $shot_vaccines / $shot_type_list / $shot_longpress / $shot_hint / $shot_growth_edit / $shot_saved / $shot"
