@@ -332,7 +332,7 @@ center_of() {
 # (RN ScrollView renders children beyond the viewport), and tapping those
 # coordinates would miss. Prints nothing when missing/off-screen.
 visible_center_match() {
-  local node bounds
+  local node bounds cy
   node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E "resource-id=\"$1\"" | head -1)"
   if [ -z "$node" ]; then return 1; fi
   bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$node")"
@@ -341,7 +341,21 @@ visible_center_match() {
   if [ "$vy1" -lt 0 ] || [ "$vy2" -gt "$screen_h" ] || [ "$vx1" -lt 0 ] || [ "$vx2" -gt "$screen_w" ]; then
     return 1
   fi
-  echo "$(( (vx1 + vx2) / 2 )) $(( (vy1 + vy2) / 2 ))"
+  # 中心落在系统状态栏条 [0, inset) 内的节点不是「可点击的可见元素」：系统的
+  # 状态栏会把点击吞掉（2026-11-26 实测 ongoing-stop 中心 y=113 < 136 点不动）。
+  # 与 assert_no_clickable_in_status_bar / [10] 的点击守卫同一口径；这里返回 1
+  # 让调用方（滚动循环）继续找，而不是拿一个点不到的中心去点。只打 NOTE 不打
+  # FAIL：这是滚动过程中的中间状态，最终找不到才由滚动函数 FAIL。
+  cy=$(( (vy1 + vy2) / 2 ))
+  if ! ensure_status_bar_inset; then
+    echo "      NOTE: '$1' center y=${cy}px cannot be checked against the status bar (inset unparsable) -> not clickable" >&2
+    return 1
+  fi
+  if [ "$cy" -lt "$_status_bar_inset_px" ]; then
+    echo "      NOTE: '$1' center y=${cy}px is inside the ${_status_bar_inset_px}px status-bar strip -> not clickable, keep scrolling" >&2
+    return 1
+  fi
+  echo "$(( (vx1 + vx2) / 2 )) $cy"
 }
 
 # center "x y" of the first node whose resource-id matches regex $1 in the
@@ -354,7 +368,7 @@ visible_center_match() {
 # 没滚动；被截断节点的下边正好等于 screen_h，所以这里必须用严格小于
 # (vy2 < screen_h) 才能把「被钳到边缘」与「真正完整可见」区分开。
 fully_visible_center_match() {
-  local node bounds
+  local node bounds cy
   node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E "resource-id=\"$1\"" | head -1)"
   if [ -z "$node" ]; then return 1; fi
   bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$node")"
@@ -363,14 +377,33 @@ fully_visible_center_match() {
   if [ "$vy1" -lt 0 ] || [ "$vy2" -ge "$screen_h" ] || [ "$vx1" -lt 0 ] || [ "$vx2" -gt "$screen_w" ]; then
     return 1
   fi
-  echo "$(( (vx1 + vx2) / 2 )) $(( (vy1 + vy2) / 2 ))"
+  # 与 visible_center_match 同一状态栏口径：中心在 [0, inset) 内的节点即使
+  # bounds 完整也不可点（系统的状态栏会吞掉点击），不当作「可见」返回。
+  cy=$(( (vy1 + vy2) / 2 ))
+  if ! ensure_status_bar_inset; then
+    echo "      NOTE: '$1' center y=${cy}px cannot be checked against the status bar (inset unparsable) -> not clickable" >&2
+    return 1
+  fi
+  if [ "$cy" -lt "$_status_bar_inset_px" ]; then
+    echo "      NOTE: '$1' center y=${cy}px is inside the ${_status_bar_inset_px}px status-bar strip -> not clickable, keep scrolling" >&2
+    return 1
+  fi
+  echo "$(( (vx1 + vx2) / 2 )) $cy"
 }
 
-# tap the center of a testID's node in the CURRENT $ui_xml (bounds-parsed)
+# tap the center of a testID's node in the CURRENT $ui_xml (bounds-parsed).
+# 状态栏守卫（共用一处）：中心 y 落在系统状态栏条 [0, inset) 内时点击会被系统
+# 吞掉，这里直接拒绝并打印原因，绝不盲点——调用方要么先滚动（
+# scroll_until_visible 会把这类节点判为不可见继续滚），要么像 [10] 那样先回顶部。
+# 与 visible_center_match 同一口径；inset 量不出时同样拒绝（不假装它不存在）。
 tap_testid() {
   local coords tap_x tap_y
   coords="$(center_of "$ui_xml" "$1")" || return 1
   read -r tap_x tap_y <<<"$coords"
+  if ! center_clear_of_status_bar "tap $1" "$tap_y"; then
+    echo "FAIL: refusing to tap '$1' at (${tap_x}, ${tap_y}): the center is inside the system status-bar strip - scroll the target clear of the status bar first" >&2
+    return 1
+  fi
   echo "      tapping $1 at (${tap_x}, ${tap_y}) ..."
   "$adb_bin" -s "$serial" shell input tap "$tap_x" "$tap_y"
 }
@@ -463,16 +496,25 @@ scroll_until_visible() {
       return 0
     fi
     sw_x=$((screen_w / 2))
-    sw_from=$(( (screen_h * 3) / 4 ))
-    sw_to=$((screen_h / 4))
-    echo "      $id not visible yet (attempt $attempt), swiping up ($sw_x, $sw_from) -> ($sw_x, $sw_to) ..." >&2
+    # 目标存在但中心被状态栏盖住：内容已经滑到状态栏底下，再上滑只会更糟
+    # （点不到，见 visible_center_match 的状态栏口径），这里反向下拉把内容
+    # 拽回状态栏下方。
+    if node_center_in_status_bar "$id"; then
+      sw_from=$((screen_h / 4))
+      sw_to=$(( (screen_h * 3) / 4 ))
+      echo "      $id center is inside the status bar (attempt $attempt), swiping DOWN ($sw_x, $sw_from) -> ($sw_x, $sw_to) ..." >&2
+    else
+      sw_from=$(( (screen_h * 3) / 4 ))
+      sw_to=$((screen_h / 4))
+      echo "      $id not visible yet (attempt $attempt), swiping up ($sw_x, $sw_from) -> ($sw_x, $sw_to) ..." >&2
+    fi
     "$adb_bin" -s "$serial" shell input swipe "$sw_x" "$sw_from" "$sw_x" "$sw_to" 500
     sleep 1
     if ! fresh_dump; then
       return 1
     fi
   done
-  echo "FAIL: $id not visible after $max_attempts scroll attempts" >&2
+  echo "FAIL: $id not visible after $max_attempts scroll attempts (a center inside the ${_status_bar_inset_px:-?}px status-bar strip does not count as visible; the target must be scrolled clear of the status bar)" >&2
   return 1
 }
 
@@ -500,16 +542,23 @@ scroll_until_fully_visible() {
       return 0
     fi
     sw_x=$((screen_w / 2))
-    sw_from=$(( (screen_h * 3) / 4 ))
-    sw_to=$((screen_h / 4))
-    echo "      $id not fully visible yet (attempt $attempt), swiping up ($sw_x, $sw_from) -> ($sw_x, $sw_to) ..." >&2
+    # 与 scroll_until_visible 同一状态栏处理：中心被状态栏盖住时反向下拉。
+    if node_center_in_status_bar "$id"; then
+      sw_from=$((screen_h / 4))
+      sw_to=$(( (screen_h * 3) / 4 ))
+      echo "      $id center is inside the status bar (attempt $attempt), swiping DOWN ($sw_x, $sw_from) -> ($sw_x, $sw_to) ..." >&2
+    else
+      sw_from=$(( (screen_h * 3) / 4 ))
+      sw_to=$((screen_h / 4))
+      echo "      $id not fully visible yet (attempt $attempt), swiping up ($sw_x, $sw_from) -> ($sw_x, $sw_to) ..." >&2
+    fi
     "$adb_bin" -s "$serial" shell input swipe "$sw_x" "$sw_from" "$sw_x" "$sw_to" 500
     sleep 1
     if ! fresh_dump; then
       return 1
     fi
   done
-  echo "FAIL: $id not fully visible after $max_attempts scroll attempts" >&2
+  echo "FAIL: $id not fully visible after $max_attempts scroll attempts (a center inside the ${_status_bar_inset_px:-?}px status-bar strip does not count as visible)" >&2
   return 1
 }
 
@@ -522,6 +571,71 @@ parse_status_inset() {
     sed -E -n 's/.*overrideNonDecorInsets=\[[0-9]+,([0-9]+)\]\[[0-9]+,[0-9]+\].*/\1/p' |
     head -1 | tr -d '\r'
 }
+
+# 状态栏 inset 的进程内缓存：parse_status_inset 每次都要跑一遍 adb dumpsys，而
+# 点击 / 可见性守卫现在挂在每个 tap_testid 与滚动判定上，逐次解析会明显拖慢
+# 冒烟。display 级 inset（状态栏高度）在一次运行中不变，缓存一次即可。
+# 解析失败 -> 返回 1 且不缓存，调用方决定后果（守卫一律 FAIL，不盲点）。
+# 注意：在 $(...) 子 shell 里调用时缓存不会写回父进程，结果仍正确，只是没省下
+# 那次 dumpsys —— 与改动前完全同价。
+ensure_status_bar_inset() {
+  if [ -n "${_status_bar_inset_px:-}" ]; then return 0; fi
+  local v
+  v="$(parse_status_inset)"
+  case "$v" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  _status_bar_inset_px="$v"
+  return 0
+}
+
+# 单个坐标点（点击中心 / 节点中心）的状态栏守卫，唯一实现：
+#   - inset 解析失败 -> FAIL 并返回 1（与 assert_no_clickable_in_status_bar
+#     同一口径：量不出状态栏就不假装它不存在，绝不盲点）；
+#   - 中心 y 落在 [0, inset) -> 点击会被系统吞掉，打印原因并返回 1；
+#   - 否则返回 0（成功时不打印，调用方自己决定是否输出 OK 行）。
+# 参数：$1 = 标签（报错定位用），$2 = 中心 y。
+center_clear_of_status_bar() {
+  local label="$1" y="$2"
+  if ! ensure_status_bar_inset; then
+    echo "FAIL: status-bar guard ($label): status-bar height unparsable from dumpsys - refusing to treat y=${y} as clickable" >&2
+    return 1
+  fi
+  if ! [[ "$y" =~ ^-?[0-9]+$ ]]; then
+    echo "FAIL: status-bar guard ($label): center y '$y' is not an integer - refusing to treat it as clickable" >&2
+    return 1
+  fi
+  if [ "$y" -lt "$_status_bar_inset_px" ]; then
+    echo "      status-bar guard ($label): center y=${y}px is inside the ${_status_bar_inset_px}px status-bar strip (0..$((_status_bar_inset_px - 1))) - the system would swallow this tap; scroll the target clear of the status bar first" >&2
+    return 1
+  fi
+  return 0
+}
+
+# 目标节点是否「存在但中心被状态栏盖住」——决定滚动方向：内容已经滑到状态栏
+# 底下时继续上滑只会更糟，必须把内容往下拉。0 = 需要下拉，1 = 走常规上滑。
+# 视口外的节点（RN 保留在 dump 里、bounds 被钳到屏幕边缘）不在这里处理。
+node_center_in_status_bar() {
+  local node bounds x1 y1 x2 y2 cy
+  node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E "resource-id=\"$1\"" | head -1)"
+  [ -z "$node" ] && return 1
+  bounds="$(sed -E -n 's/.*bounds="\[(-?[0-9]+),(-?[0-9]+)\]\[(-?[0-9]+),(-?[0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$node")"
+  [ -z "$bounds" ] && return 1
+  read -r x1 y1 x2 y2 <<<"$bounds"
+  [ "$y2" -le 0 ] && return 1
+  ensure_status_bar_inset || return 1
+  cy=$(( (y1 + y2) / 2 ))
+  [ "$cy" -ge 0 ] && [ "$cy" -lt "$_status_bar_inset_px" ]
+}
+
+# 启动时在主 shell 里解析一次并缓存（见 ensure_status_bar_inset）：后续
+# $(...) 子 shell 会继承该变量，可见性判定因此不必每次 dumpsys。解析失败不
+# 在这里退出——真正要用它做判断的守卫会各自 FAIL（口径不变），这里只提示。
+if ensure_status_bar_inset; then
+  echo "      status-bar inset (parsed once, cached): ${_status_bar_inset_px}px"
+else
+  echo "NOTE: status-bar inset unparsable at startup - the tap / visibility guards will FAIL rather than tap blind" >&2
+fi
 
 # --- status-bar guard (safe-area regression canary) --------------------------
 # With edge-to-edge rendering, a clickable control whose CENTER lies inside
@@ -1018,6 +1132,16 @@ fi
 # path — with a loud NOTE so the operator knows.
 if has_testid ongoing-bar; then
   echo "NOTE: pre-existing ongoing record found -> ending it (ongoing-stop) for deterministic asserts"
+  # Same status-bar tap guard as [10]: a pre-existing bar can sit in the
+  # status-bar strip right after launch (the 2026-11-26 bug); never tap blind.
+  # Capture the bar's center before tapping (the dump is at rest here, no
+  # ticking yet, so uiautomator idle is reachable).
+  pre_stop_center="$(center_of "$ui_xml" ongoing-stop)" || { dump_fail_summary "$ui_xml"; exit 1; }
+  read -r _pre_x pre_stop_y <<<"$pre_stop_center"
+  if ! assert_tap_below_status_bar "ongoing-stop (pre-existing)" "$pre_stop_y"; then
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
   tap_testid ongoing-stop
   sleep 2
   if ! fresh_dump; then
@@ -1165,21 +1289,65 @@ echo "      status-bar top inset: ${status_inset}px (scroll-back drags start bel
 # 可能停在卡片流中段——此时 hero 在视口上方、被 removeClippedSubviews 裁出 dump，
 # 而 [10] 要用 hero 底边做像素 diff 的下界（hero 缺失会让脚本在 read 处静默退出）。
 # 因此把「hero 完整回到视口顶部」并入同一个回滚条件：只改定位，不弱化任何断言。
-# 注意不能只判「hero 在 dump 里」：hero 只剩几像素露出时进行中计时条会被挤进
-# 状态栏手势区（y < status inset），[10] 的 stop 点击会被系统吞掉（2026-11-22
-# SMOKE_NIGHT 实测 hero bottom 仅 9px → ongoing-stop 点 (994,116) 无效）。
-hero_at_top() {
-  local node bounds y1
-  node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep 'resource-id="home-hero"' | head -1)"
-  if [ -z "$node" ]; then return 1; fi
-  bounds="$(sed -E -n 's/.*bounds="\[(-?[0-9]+),(-?[0-9]+)\]\[(-?[0-9]+),(-?[0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$node")"
-  if [ -z "$bounds" ]; then return 1; fi
-  read -r _hx1 y1 _hx2 _hy2 <<<"$bounds"
-  [ "$y1" -ge 0 ]
+# 注意不能只判「hero 在 dump 里」或「hero 的 y1 >= 0」：hero 被滚进状态栏时
+# 进行中计时条会被挤进状态栏手势区（y < status inset），[10] 的 stop 点击会被
+# 系统吞掉（2026-11-22 SMOKE_NIGHT 实测 hero bottom 仅 9px → ongoing-stop 点
+# (994,116) 无效）；而 uiautomator 会把越界 bounds 钳到屏幕边缘（实测
+# scrollY=247 时 home-hero 变成 bounds="[0,0][1080,89]"，y1 看起来仍是 0）。
+# 判据改用 statusbar-cover 是否出现：遮挡条只在 scrollY > heroHeight − insetTop
+# 时渲染（src/logic/statusBarCover.ts），它的缺失正好等价于「头区下方内容还没
+# 进入状态栏、结束按钮可以在状态栏外点到」。2026-11-26 修复：[10] 点
+# card-sleep-start 之前必须满足这个条件。
+home_hero_at_top() {
+  has_testid home-hero && ! has_testid statusbar-cover
 }
+
+# 点击首页元素前的状态栏守卫：按钮中心 y 落在系统状态栏条 [0, inset) 内时
+# 系统会吞掉这次点击（冒烟 [10] 实测 ongoing-stop 中心 y=113 < 136 点不动）。
+# 参数：$1 = 标签，$2 = 中心 y。判定统一走 center_clear_of_status_bar（与
+# tap_testid / 可见性判定的同一实现），这里只补一行 OK 输出，保持既有日志。
+assert_tap_below_status_bar() {
+  local label="$1" y="$2"
+  if ! center_clear_of_status_bar "$label" "$y"; then
+    echo "FAIL: status-bar tap guard ($label): tap center y=${y}px is not clear of the system status-bar strip - the system would swallow this tap; scroll the target clear of the status bar first" >&2
+    return 1
+  fi
+  echo "      status-bar tap guard ($label): tap center y=${y}px below the ${_status_bar_inset_px}px status-bar strip: OK"
+}
+
+# home may have been left scrolled to the bottom (the entry links live under
+# the 12-card stream): swipe DOWN until home-hero is VISIBLE again (center
+# inside the viewport), re-dumping between attempts. Never hardcodes pixels.
+# Optional 1st arg "strict": require home_hero_at_top (no statusbar-cover),
+# i.e. the content below the hero has not scrolled into the status bar —
+# merely "centered in the viewport" is satisfied even when uiautomator clamps
+# the scrolled-out hero's bounds to the screen edge (the 2026-11-26 bug).
+scroll_home_to_top() {
+  local attempt sw_x sw_from sw_to mode="${1:-}"
+  for attempt in 1 2 3 4; do
+    if [ "$mode" = "strict" ]; then
+      if home_hero_at_top; then return 0; fi
+    elif visible_center_match home-hero >/dev/null 2>&1; then
+      return 0
+    fi
+    sw_x=$((screen_w / 2))
+    sw_from=$((screen_h / 4))
+    sw_to=$(( (screen_h * 3) / 4 ))
+    echo "      home-hero not visible (attempt $attempt), swiping down ($sw_x, $sw_from) -> ($sw_x, $sw_to) ..."
+    "$adb_bin" -s "$serial" shell input swipe "$sw_x" "$sw_from" "$sw_x" "$sw_to" 500
+    sleep 1
+    if ! fresh_dump; then
+      return 1
+    fi
+  done
+  echo "FAIL: home-hero not visible after scrolling back to top" >&2
+  return 1
+}
+
+
 back_done=0
 for attempt in 1 2 3 4 5; do
-  if has_testid card-formula-add && has_testid card-sleep-start && hero_at_top; then
+  if has_testid card-formula-add && has_testid card-sleep-start && home_hero_at_top; then
     back_done=1
     break
   fi
@@ -1368,8 +1536,29 @@ fi
 # its width always equals the display width, and uiautomator bounds, `input
 # tap` and screencap all live in the same display-pixel space.
 read -r _root_x _root_y screen_w screen_h <<<"$(sed -E 's/^bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"$/\1 \2 \3 \4/' <<<"$first_bounds")"
+# 2026-11-26: 点 card-sleep-start 之前头区必须完整可见。[9] 的录入弹窗关闭后
+# 首页可能停在「头区被下边缘截断」的位置：那时 [10] 的 hero_bottom 会被
+# uiautomator 钳到屏幕底边（像素 diff 的下界失真），计时条也会被挤进状态栏
+# 手势区，结束按钮点不动（实测：头区只剩 6px，结束按钮中心 y=113 < 136）。
+# 复用 [8] 的回滚做法（scroll_home_to_top strict：按视口比例下滑、每轮重新
+# dump，直到 statusbar-cover 消失 = 头区内容退回到状态栏下方）与已测量的
+# 状态栏 inset；仍不满足就 FAIL，不盲点。
+# 必须先滚动、再解析 hero_bounds：否则 hero_bottom 是滚动前的陈旧值，
+# 像素 diff 的下界会与滚动后的画面不符。
+if ! home_hero_at_top; then
+  echo "      home-hero not fully visible before card-sleep-start (statusbar-cover present) -> scrolling back to top ..." >&2
+  if ! scroll_home_to_top strict; then
+    dump_fail_summary "$ui_xml"
+    exit 1
+  fi
+fi
+if ! home_hero_at_top; then
+  echo "FAIL: home-hero still not fully visible before card-sleep-start (status-bar inset ${status_inset}px, statusbar-cover still present) - the timer bar could land in the status-bar gesture zone" >&2
+  dump_fail_summary "$ui_xml"
+  exit 1
+fi
 hero_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep 'resource-id="home-hero"' | head -1)"
-hero_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$hero_node")"
+hero_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\].*/\1 \2 \3 \4/p' <<<"$hero_node")"
 if ! [[ "$screen_w" =~ ^[0-9]+$ ]] || [ "$screen_w" -le 0 ] || [ -z "$hero_bounds" ]; then
   echo "FAIL: cannot derive screen width / hero bounds (root: '$first_bounds', hero: '$hero_bounds')" >&2
   dump_fail_summary "$ui_xml"
@@ -1381,6 +1570,8 @@ if ! assert_testid_absent "$ui_xml" ongoing-bar; then
   exit 1
 fi
 echo "      pre-start: screen ${screen_w}x${screen_h}, hero bottom ${hero_bottom}px, ongoing-bar absent: OK"
+echo "      pre-start: home-hero at top (statusbar-cover absent, hero bottom ${hero_bottom}px > inset ${status_inset}px): OK"
+
 
 tap_testid card-sleep-start
 sleep 1 # the bar mounts within this window; frame 1 then shows it ticking
@@ -1506,6 +1697,14 @@ echo "      ongoing-bar on-screen evidence: $shot_ongoing"
 # the button, the bar keeps ticking, the fresh_dump below is blocked by the
 # idle wait (reported as such) and the bar-absent asserts fail loudly.
 stop_x=$(((screen_w * 92 + 50) / 100))
+# Guard BEFORE the blind tap: if the measured v-center sits inside the system
+# status-bar strip, the system swallows the tap (measured 2026-10/11: center
+# y=113 < 136px inset -> the 结束 tap did nothing). FAIL loudly with the
+# measured geometry instead of tapping and mis-diagnosing later.
+if ! assert_tap_below_status_bar "ongoing-stop" "$vcenter"; then
+  echo "      (tick bbox: (${tb_x1},${tb_y1})-(${tb_x2},${tb_y2}), hero bottom ${hero_bottom}px)" >&2
+  exit 1
+fi
 echo "      tapping ongoing-stop at (${stop_x}, ${vcenter}) ..."
 "$adb_bin" -s "$serial" shell input tap "$stop_x" "$vcenter"
 sleep 1 # unmount settles; the timer has stopped, so idle is reachable again
@@ -1886,28 +2085,6 @@ hide_ime_or_fail() {
   echo "      IME hidden: OK"
 }
 
-# home may have been left scrolled to the bottom (the entry links live under
-# the 12-card stream): swipe DOWN until home-hero is VISIBLE again (center
-# inside the viewport), re-dumping between attempts. Never hardcodes pixels.
-scroll_home_to_top() {
-  local attempt sw_x sw_from sw_to
-  for attempt in 1 2 3 4; do
-    if visible_center_match home-hero >/dev/null 2>&1; then
-      return 0
-    fi
-    sw_x=$((screen_w / 2))
-    sw_from=$((screen_h / 4))
-    sw_to=$(( (screen_h * 3) / 4 ))
-    echo "      home-hero not visible (attempt $attempt), swiping down ($sw_x, $sw_from) -> ($sw_x, $sw_to) ..."
-    "$adb_bin" -s "$serial" shell input swipe "$sw_x" "$sw_from" "$sw_x" "$sw_to" 500
-    sleep 1
-    if ! fresh_dump; then
-      return 1
-    fi
-  done
-  echo "FAIL: home-hero not visible after scrolling back to top" >&2
-  return 1
-}
 
 # --- [11c/13] all activities (M3a): entry -> screen -> weight row -> record 9.5 kg ---
 # 身高/体重/头围等非首页活动没有首页卡片，这里是它们唯一的录入入口。
@@ -2327,13 +2504,73 @@ if ! assert_no_clickable_in_status_bar "data"; then
 fi
 
 # Visual evidence 1/4: the data page at rest (two icon-titled cards + collapsed 更多)
+# 截图在下面显式切到 theme-light 之后再拍，避免 SMOKE_NIGHT=1 时把深色画面
+# 命名成「light」。
+# 深色截图的亮度基线：同一块无内容空白条（左侧内边距区，卡片从 x≈48px 起）。
+# SMOKE_NIGHT=1 时系统本来就是深色，themeMode='system' 下这里截到的「浅色
+# 基线」其实也是深色（实测两边都是 0.0781），对比会失真 —— 所以先像 [11f]
+# 那样在设置里显式切到 theme-light（App 自己的浅色调色板）再截基线，截完
+# 立刻切回 theme-dark；深色帧由下面的 [11e] 深色步骤在 theme-dark 下截取。
+# 两种 SMOKE_NIGHT 下都得到真实的「浅色 vs 深色」对比，阈值不变、检查不跳过。
+raw_data_light="$OUT_DIR/data-light-pixel-$(date +%Y%m%d-%H%M%S).raw"
+data_baseline_theme_switch() {
+  # $1 = theme-light | theme-dark
+  local want="$1"
+  tap_testid_or_fail data-back || return 1
+  sleep 2
+  if ! fresh_dump; then return 1; fi
+  mine_node="$(printf '%s\n' "$ui_xml" | sed 's/></>\n</g' | grep -E 'content-desc="[^"]*, 我的"' | head -1 || true)"
+  if [ -z "$mine_node" ]; then
+    echo "FAIL: 我的 tab node not found while switching the data-page baseline to $want" >&2
+    dump_fail_summary "$ui_xml"
+    return 1
+  fi
+  mine_bounds="$(sed -E -n 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' <<<"$mine_node")"
+  read -r mk_x1 mk_y1 mk_x2 mk_y2 <<<"$mine_bounds"
+  "$adb_bin" -s "$serial" shell input tap $(( (mk_x1 + mk_x2) / 2 )) $(( (mk_y1 + mk_y2) / 2 ))
+  sleep 2
+  if ! fresh_dump; then return 1; fi
+  tap_testid_or_fail mine-settings-link || return 1
+  sleep 2
+  if ! fresh_dump; then return 1; fi
+  if ! tap_testid "$want"; then
+    echo "FAIL: cannot tap $want on the settings screen while switching the data-page baseline" >&2
+    dump_fail_summary "$ui_xml"
+    return 1
+  fi
+  sleep 1
+  tap_testid_or_fail settings-back || return 1
+  sleep 2
+  if ! fresh_dump; then return 1; fi
+  if ! assert_testid_exists "$ui_xml" mine-data-link; then
+    echo "FAIL: settings-back did not return to the mine tab after switching to $want" >&2
+    dump_fail_summary "$ui_xml"
+    return 1
+  fi
+  tap_testid_or_fail mine-data-link || return 1
+  sleep 2
+  if ! fresh_dump; then return 1; fi
+  if ! assert_testid_exists "$ui_xml" data-screen; then
+    echo "FAIL: could not return to the data page after switching to $want" >&2
+    dump_fail_summary "$ui_xml"
+    return 1
+  fi
+}
+echo "      switching the app theme to theme-light for the data-page brightness baseline ..."
+if ! data_baseline_theme_switch theme-light; then
+  exit 1
+fi
+echo "      data page baseline theme: theme-light (App palette, independent of the system night mode): OK"
 shot_data_light="$SHOT_DIR/data-v2-light.png"
 "$adb_bin" -s "$serial" shell screencap -p /sdcard/enen-smoke-data-light.png
 "$adb_bin" -s "$serial" pull /sdcard/enen-smoke-data-light.png "$shot_data_light" >/dev/null
-echo "      data page evidence (light, at rest): $shot_data_light"
-# 深色截图的亮度基线：同一块无内容空白条（左侧内边距区，卡片从 x≈48px 起）
-raw_data_light="$OUT_DIR/data-light-pixel-$(date +%Y%m%d-%H%M%S).raw"
+echo "      data page evidence (light, at rest, theme-light): $shot_data_light"
 "$adb_bin" -s "$serial" exec-out screencap > "$raw_data_light"
+echo "      switching the app theme to theme-dark (the dark frame is captured below) ..."
+if ! data_baseline_theme_switch theme-dark; then
+  exit 1
+fi
+echo "      data page dark theme: theme-dark (set before the dark frame): OK"
 
 # --- export JSON: the result number must equal the DB record count ---
 # 2026-11-26 数据页改版：结果行只显示「备份好了 ✓」，条数改放在
