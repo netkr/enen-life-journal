@@ -38,6 +38,7 @@ import { SavedBar } from '../../src/components/SavedBar.tsx';
 import { TodayOverview } from '../../src/components/TodayOverview.tsx';
 import { ageTextFor } from '../../src/logic/age.ts';
 import { groupHomeTypes } from '../../src/logic/groups.ts';
+import { shouldCoverStatusBar } from '../../src/logic/statusBarCover.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { fontSize, fontWeight, radius, spacing } from '../../src/theme/tokens.ts';
 import { useTokens } from '../../src/theme/useTokens.ts';
@@ -71,15 +72,20 @@ export default function HomeScreen() {
   const homeTypes = useAppStore((s) => s.homeTypes);
   const summaries = useAppStore((s) => s.summaries);
 
-  // 头区实际高度（onLayout 量，不写死 padding 之和）：滚动超过它之后，
-  // 分组小标题会滑进状态栏条 → 用遮挡条盖住（见下方 statusBarCover）
+  // 头区实际高度（onLayout 量，不写死 padding 之和）：头区下方内容一进入
+  // 状态栏区域（滚动量 > 头区高度 − insets.top）就用遮挡条盖住（见下方
+  // statusBarCover；判定在 src/logic/statusBarCover.ts，有单测）
   const heroHeightRef = useRef(0);
-  const [scrolledPastHero, setScrolledPastHero] = useState(false);
+  const [coverStatusBar, setCoverStatusBar] = useState(false);
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const past = e.nativeEvent.contentOffset.y > heroHeightRef.current;
+    const cover = shouldCoverStatusBar(
+      e.nativeEvent.contentOffset.y,
+      heroHeightRef.current,
+      insets.top,
+    );
     // 只在跨过阈值时 setState，避免每帧重渲染（不做动画）
-    setScrolledPastHero((prev) => (prev === past ? prev : past));
+    setCoverStatusBar((prev) => (prev === cover ? prev : cover));
   };
 
   const summaryById = useMemo(() => new Map(summaries.map((s) => [s.typeId, s])), [summaries]);
@@ -181,10 +187,12 @@ export default function HomeScreen() {
         ))}
       </View>
       </ScrollView>
-      {/* 状态栏遮挡条：头区渐变 edge-to-edge 顶到屏幕顶端，下滑后分组小标题会
-          压在状态栏时间上。滚过头区高度后盖一条高度 = insets.top、底色 tokens.bg、
-          不接收触摸的条；未滚动时不渲染，头区观感不变（不改头区布局高度） */}
-      {scrolledPastHero && insets.top > 0 && (
+      {/* 状态栏遮挡条：头区渐变 edge-to-edge 顶到屏幕顶端，滚动后头区下方内容
+          （进行中计时条 / 分组小标题）会压在状态栏时间上。一旦内容进入状态栏
+          区域（scrollY > 头区高度 − insets.top）就盖一条高度 = insets.top、
+          底色 tokens.bg、不接收触摸的条；未滚动 / 头区尚未测得时不渲染，
+          头区观感不变（不改头区布局高度） */}
+      {coverStatusBar && (
         <View
           testID="statusbar-cover"
           pointerEvents="none"
