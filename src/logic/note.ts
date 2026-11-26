@@ -8,6 +8,9 @@
  * 判定超长；截断同理，按码点切分后再补「…」。
  */
 
+import { formatClock } from './format.ts';
+import { localParts } from './recordTime.ts';
+
 /** 标题长度上限（按码点计数） */
 export const NOTE_TITLE_MAX = 50;
 
@@ -122,4 +125,24 @@ export function memoNoteSummary(notes: readonly NoteItem[]): string | null {
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   })[0]!;
   return `共 ${notes.length} 条 · 最近：${noteDisplayTitle(latest)}`;
+}
+
+/**
+ * 列表卡片右下角的「最后修改时间」（2026-11-26 改，用户真机反馈）：
+ * 一律完整日期 + 时间「YYYY-MM-DD HH:mm」，不再按「今天 / 其他日期」分叉
+ * （旧实现今天只显示时:分、其他日期不显示年份）。
+ *
+ * - 日期部分用 `localParts` 按显式 offsetMinutes 取本地墙钟，月 / 日补零；
+ * - 时间部分复用 `formatClock`，遵守用户的 12 / 24 小时设置（12 小时制带「上午 / 下午」）；
+ * - 不依赖 nowMs：同一时刻在任何一天显示同一串文案。
+ */
+export function noteUpdatedAtLabel(
+  updatedAtMs: number,
+  offsetMinutes: number,
+  clockFormat: '12' | '24',
+): string {
+  const p = localParts(updatedAtMs, offsetMinutes);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const date = `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+  return `${date} ${formatClock(updatedAtMs, clockFormat, offsetMinutes)}`;
 }

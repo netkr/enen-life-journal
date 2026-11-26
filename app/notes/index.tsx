@@ -7,8 +7,8 @@
  * 数据与展示口径全部走既有纯逻辑：
  * - 列表顺序直接用 `listNotes` 的顺序（最近修改在前，口径见 src/db/queries.ts）；
  * - 标题 / 预览用 `noteDisplayTitle` / `notePreview`（无标题时首行作标题）；
- * - 最后修改时间用 `localDayKey` 判断是否今天，钟点复用 `formatClock`
- *   （遵守用户的 12 / 24 小时设置），不另写一套时间格式化。
+ * - 最后修改时间用 `noteUpdatedAtLabel`（完整日期 + 时间，钟点复用 `formatClock`，
+ *   遵守用户的 12 / 24 小时设置），不另写一套时间格式化。
  *
  * 删除：长按一行 → 自绘 ConfirmDialog 红色「删除」→ 软删（store.deleteNote，5 秒撤销）
  * → UndoBar（撤销后重读列表）；与既有记录 / 倒数日删除同一套口径（绝不 DELETE）。
@@ -23,9 +23,12 @@ import { ConfirmDialog } from '../../src/components/ConfirmDialog.tsx';
 import { UndoBar } from '../../src/components/UndoBar.tsx';
 import { getDb } from '../../src/db/expoAdapter.ts';
 import { listNotes } from '../../src/db/queries.ts';
-import { formatClock } from '../../src/logic/format.ts';
-import { noteDisplayTitle, notePreview, type NoteItem } from '../../src/logic/note.ts';
-import { localDayKey, localParts } from '../../src/logic/recordTime.ts';
+import {
+  noteDisplayTitle,
+  notePreview,
+  noteUpdatedAtLabel,
+  type NoteItem,
+} from '../../src/logic/note.ts';
 import { resolveClockFormat, useAppStore } from '../../src/store/useAppStore.ts';
 import { fontSize, fontWeight, radius, spacing } from '../../src/theme/tokens.ts';
 import { useTokens } from '../../src/theme/useTokens.ts';
@@ -42,22 +45,6 @@ function toItem(row: ReturnType<typeof listNotes>[number]): NoteItem {
   };
 }
 
-/**
- * 最后修改时间：今天 →「HH:mm」；其他 →「M-D HH:mm」。
- * 今天判定复用 `localDayKey`，钟点复用 `formatClock`（12 小时制含「上午 / 下午」前缀）。
- */
-function updatedAtLabel(
-  updatedAt: number,
-  nowMs: number,
-  offsetMinutes: number,
-  clockFormat: '12' | '24',
-): string {
-  const clock = formatClock(updatedAt, clockFormat, offsetMinutes);
-  if (localDayKey(updatedAt, offsetMinutes) === localDayKey(nowMs, offsetMinutes)) return clock;
-  const p = localParts(updatedAt, offsetMinutes);
-  return `${p.month}-${p.day} ${clock}`;
-}
-
 export default function NotesScreen() {
   const { tokens } = useTokens();
   const insets = useSafeAreaInsets();
@@ -65,7 +52,6 @@ export default function NotesScreen() {
   const clockFormat = resolveClockFormat(useAppStore((s) => s.settings.timeFormat));
 
   const [items, setItems] = useState<NoteItem[]>([]);
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [error, setError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<NoteItem | null>(null);
   // 软删 / 撤销走 store（与记录 / 倒数日删除同一套口径：5 秒窗口 + 同一份 UndoBar），
@@ -77,7 +63,6 @@ export default function NotesScreen() {
   const reload = useCallback(() => {
     try {
       setItems(listNotes(getDb()).map(toItem));
-      setNowMs(Date.now());
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -161,7 +146,7 @@ export default function NotesScreen() {
                 <Text
                   testID={`note-row-time-${item.id}`}
                   style={[styles.cardTime, { color: tokens.textMuted }]}>
-                  {updatedAtLabel(item.updatedAt, nowMs, offsetMinutes, clockFormat)}
+                  {noteUpdatedAtLabel(item.updatedAt, offsetMinutes, clockFormat)}
                 </Text>
               </Pressable>
             );
