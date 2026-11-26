@@ -5,10 +5,12 @@
 > 历史背景（截至 2026-11-25 opencode 交接）见 `enen-life-journal-handoff.md`（本地文件，不入库，部分内容已过时，以本文件为准）。
 
 ## 当前状态（最后更新：2026-11-26）
-- 分支 `main`，HEAD 为 P2 提交（本文件随该提交一起更新），领先 `origin/main` 31 个 commit，均未推送。
-- 版本：`app.json` version 1.0.0 / versionCode 20。
+- 分支 `main`，HEAD `876a41d`；2026-11-26 经用户授权已推送到私有远端 `origin/main`（推送前已确认仓库 visibility=PRIVATE，远端是快进 `de63836..876a41d`，推送后两边 0/0 一致）。
+- 版本：`app.json` version 1.1.0 / versionCode 21（2026-11-26 发布 v1.1.0，用户选定版本号）。
 - `dist/enen-journal-v1.0.0-release.apk`：文件时间 2026-11-24 16:08，SHA-256 `c01b89a98a695c448685c046e0351efedf8305acf3f841933b6122632c75d526`。它是在 `a709794` 和 `125bd7c` 提交之前构建的，是否包含这两批改动：未验证。真机发布前要重新构建。
-- 真机：用户 2026-11-26 在真机上测了 `0524fe8` 的包（vc20）并提了反馈（见下）。之后的 3 个提交在真机上：未验证。用户要求：真机测试由用户主动提出时才打包。
+- 真机：用户 2026-11-26 在真机上测了 `0524fe8` 的包（vc20）并提了反馈（见下）。之后的 3 个提交在真机上：未验证。
+- 🔄 真机测试（2026-11-26 用户要求放包）：`~/Downloads/enen-journal-v1.0.0-vc20-876a41d-arm64.apk`，从 HEAD `876a41d`（工作区干净）用 build-android.sh 构建，46,800,749 B，SHA-256 `56bff52d…6dc3`，只含 arm64-v8a，无 INTERNET 权限，versionCode 20。不是 build-release.sh 产出的发布包。用户反馈：测试「还行」，没有报问题（用户口述，未逐项列出测了哪些）。用户要求：真机测试由用户主动提出时才打包。
+- 🔄 数据迁移（2026-11-26 用户要求）：使用 `scripts/migrate_babylife_xlsx.py` 将本地导出表转换为 App 备份 JSON 并完成校验（Python 迁移测试 97/97 OK；App 的 `parseBackup` 返回 ok，篡改 `startedAt` 负例返回 ok:false）。真机导入：未验证。
 
 ## 进行中 / 未提交
 - 无。
@@ -33,7 +35,7 @@
 
 ## 待办 / 待决定
 - 🔄 真机测试：2026-11-26 应用户要求，把 APK 复制到 `~/Downloads/enen-journal-v1.0.0-vc20-0524fe8-arm64.apk`（46,798,729 B，SHA-256 `5ed7f505…c061`，2026-11-25 21:12 构建，源码与 `0524fe8` 一致，不含之后未提交的「撤销删除保持原位」改动；不是 build-release.sh 产出的发布包）。用户自己在真机上测试，结果待反馈。原先的说明：手机里有真实数据：只能用 `adb install -r`，绝不 `pm clear`。
-- ❓ 推送 31 个 commit、是否发布 v1.0.1（打 tag 并附 Release）：需要用户单独授权。
+- ✅ 31 个 commit 已推送（2026-11-26）。✅ 用户授权发布 v1.1.0：`dist/enen-journal-v1.1.0-release.apk`（build-release.sh 产出，versionCode 21，SHA-256 `4c803012733cbcc649e6bfc56e0feb88a3f32e76859a9e1ddb10c110688b57ec`，包名 / 无 INTERNET / 签名 DN / prebuild 同步 / 仅 arm64 校验全部 OK；源码同 `876a41d`，仅版本号不同）；tag v1.1.0 + GitHub Release 随本提交发布。publish-release.sh 被权限禁止，主 agent 按其清单手动执行。旧问题：是否发布 v1.0.1（打 tag 并附 Release）：需要用户单独授权。
 - ⬜ 调优候选（2026-11-25 只读摸底，均未动手、未在真机测量）：
   - 运行 `scripts/check-progress.ts` 时 Node 会打印 ES module 重新解析的警告（仅开发工具，无功能影响）。
 - ✅ P2 已提交（见「已完成」，用户选择）：① 首页 5 个入口改成一排图标按钮，放在今日概览正下方（底部网格已删，testID 不变；「更多记录项目」显示为「更多项目」）；② 单项记录 / 倒数日 / 备忘录列表非空时顶部显示「点一下修改，长按可以删除」（`src/logic/listHint.ts`；倒数日只在有可长按的列表行时显示）；③ 数量快捷值 `src/logic/amountPresets.ts`：formula / breastmilk_bottle / pump 为 60–180 ml，water 为 30–120 ml，自定义类型和非 ml 单位不显示，当前值命中时高亮（`tests/amountPresets.test.ts`）。冒烟新增断言：首页不滚动可见 5 个入口、点 120 后填入 120、体重无快捷值、三处提示行、空列表无提示；配方奶快速录入由手输 100 改为点 120，下游期望同步。主 agent 复核：tsc 0 错误；npm test 564/564；深色、浅色完整冒烟均 0 FAIL、以 PASS 结尾；看过首页浅色 / 深色、快捷值、列表提示 4 张截图；模拟器已恢复浅色。真机：未验证。

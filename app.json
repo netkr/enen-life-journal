@@ -2,14 +2,14 @@
   "expo": {
     "name": "恩恩日记",
     "slug": "enen-life-journal",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "scheme": "enenlifejournal",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
     "android": {
       "package": "com.luxn.enenlifejournal",
-      "versionCode": 20,
+      "versionCode": 21,
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundColor": "#FCE4E8",
