@@ -2,14 +2,17 @@
 
 > 所有会话 / agent 的共享进度表。**开工前先读本文件；每完成一项任务，在本文件更新进度后再汇报。**
 > 口径：✅ 已完成已提交 / 🟡 已完成未提交 / ⬜ 待办 / ❓ 待用户决定。未验证的写「未验证」，不写推断。
-> 历史背景（截至 2026-11-25 opencode 交接）见 `enen-life-journal-handoff.md`（本地文件，不入库，部分内容已过时，以本文件为准）。
+> 2026-11-25 的 opencode 交接文档已于 2026-11-28 删除；此前历史细节不再单独保留，以本文件与 git log 为准。
 
-## 当前状态（最后更新：2026-11-26）
-- 分支 `main`，HEAD `876a41d`；2026-11-26 经用户授权已推送到私有远端 `origin/main`（推送前已确认仓库 visibility=PRIVATE，远端是快进 `de63836..876a41d`，推送后两边 0/0 一致）。
+## 当前状态（最后更新：2026-11-28）
+- 分支 `main`，HEAD `bc29be9`（release: v1.1.0）；本地与私有远端 `origin/main` 0/0 一致。
 - 版本：`app.json` version 1.1.0 / versionCode 21（2026-11-26 发布 v1.1.0，用户选定版本号）。
-- `dist/enen-journal-v1.0.0-release.apk`：文件时间 2026-11-24 16:08，SHA-256 `c01b89a98a695c448685c046e0351efedf8305acf3f841933b6122632c75d526`。它是在 `a709794` 和 `125bd7c` 提交之前构建的，是否包含这两批改动：未验证。真机发布前要重新构建。
+- 2026-11-28 核查：GitHub Release `v1.1.0` 的资产已上传，与本地 `dist/enen-journal-v1.1.0-release.apk` 一致（46,800,749 B，SHA-256 `4c803012…b57ec`）。`v1.0.0` Release 另有独立 APK（108,604,463 B），与本地 `dist/enen-journal-v1.0.0-release.apk`（108,450,785 B）不是同一个文件。
+- 2026-11-28 核查：本地下载目录已清理历史临时产物；迁移输出仅保留本地未跟踪副本。真机导入：仍未验证。
+- 2026-11-28 清理（用户授权「只删缓存与产物、保留依赖」）：已清理临时构建缓存与旧产物，保留 `node_modules/` 与 `android/`。
+- `dist/enen-journal-v1.0.0-release.apk`：文件时间 2026-11-24 16:08，SHA-256 `c01b89a98a695c448685c046e0351efedf8305acf3f841933b6122632c75d526`。它是在 `a709794` 和 `125bd7c` 提交之前构建的，是否包含这两批改动：未验证。真机发布前要重新构建。（该文件已于 2026-11-28 清理时删除；远端 v1.0.0 Release 的产物是另一次构建，大小不同。）
 - 真机：用户 2026-11-26 在真机上测了 `0524fe8` 的包（vc20）并提了反馈（见下）。之后的 3 个提交在真机上：未验证。
-- 🔄 真机测试（2026-11-26 用户要求放包）：`~/Downloads/enen-journal-v1.0.0-vc20-876a41d-arm64.apk`，从 HEAD `876a41d`（工作区干净）用 build-android.sh 构建，46,800,749 B，SHA-256 `56bff52d…6dc3`，只含 arm64-v8a，无 INTERNET 权限，versionCode 20。不是 build-release.sh 产出的发布包。用户反馈：测试「还行」，没有报问题（用户口述，未逐项列出测了哪些）。用户要求：真机测试由用户主动提出时才打包。
+- 🔄 真机测试（2026-11-26 用户要求放包）：`~/Downloads/enen-journal-v1.0.0-vc20-876a41d-arm64.apk`，从 HEAD `876a41d`（工作区干净）用 build-android.sh 构建，46,800,749 B，SHA-256 `56bff52d…6dc3`，只含 arm64-v8a，无 INTERNET 权限，versionCode 20。不是 build-release.sh 产出的发布包。用户反馈：测试「还行」，没有报问题（用户口述，未逐项列出测了哪些）。用户要求：真机测试由用户主动提出时才打包。（该 APK 已不在 `~/Downloads`，用户未再反馈新问题。）
 - 🔄 数据迁移（2026-11-26 用户要求）：使用 `scripts/migrate_babylife_xlsx.py` 将本地导出表转换为 App 备份 JSON 并完成校验（Python 迁移测试 97/97 OK；App 的 `parseBackup` 返回 ok，篡改 `startedAt` 负例返回 ok:false）。真机导入：未验证。
 
 ## 进行中 / 未提交
@@ -34,13 +37,17 @@
   - ✅ 已提交（与本文件同一提交，只改 `scripts/smoke-android.sh`）：[11e] 取浅色基线前先在设置里显式切到 theme-light，再切到 theme-dark 比较，阈值不变；通用的「找元素 / 点元素」函数统一加状态栏守卫：中心落在状态栏内的元素不算可点，先滚动再找，找不到就 FAIL，不盲点（executor 报告做过负例和变异，主 agent 未重做）。主 agent 复核：bash -n OK；tsc 0 错误；npm test 558/558；**深色完整冒烟和浅色完整冒烟都是 0 FAIL、以 PASS 结尾**，两遍的 [11e] 都是 light 0.9775 / dark 0.0781，备忘、倒数日等后续步骤都跑到了；模拟器已恢复为浅色。已知范围外：直接用坐标点击的老调用点（day-head、confirm-ok 等）没加这道守卫。
 
 ## 待办 / 待决定
+- ⏸ 2026-11-28 用户决定：项目暂时告一段落，最近几周不再迭代。图标库 / 界面美化：用户明确暂不需要，未动手。
 - 🔄 真机测试：2026-11-26 应用户要求，把 APK 复制到 `~/Downloads/enen-journal-v1.0.0-vc20-0524fe8-arm64.apk`（46,798,729 B，SHA-256 `5ed7f505…c061`，2026-11-25 21:12 构建，源码与 `0524fe8` 一致，不含之后未提交的「撤销删除保持原位」改动；不是 build-release.sh 产出的发布包）。用户自己在真机上测试，结果待反馈。原先的说明：手机里有真实数据：只能用 `adb install -r`，绝不 `pm clear`。
-- ✅ 31 个 commit 已推送（2026-11-26）。✅ 用户授权发布 v1.1.0：`dist/enen-journal-v1.1.0-release.apk`（build-release.sh 产出，versionCode 21，SHA-256 `4c803012733cbcc649e6bfc56e0feb88a3f32e76859a9e1ddb10c110688b57ec`，包名 / 无 INTERNET / 签名 DN / prebuild 同步 / 仅 arm64 校验全部 OK；源码同 `876a41d`，仅版本号不同）；tag v1.1.0 + GitHub Release 随本提交发布。publish-release.sh 被权限禁止，主 agent 按其清单手动执行。旧问题：是否发布 v1.0.1（打 tag 并附 Release）：需要用户单独授权。
 - ⬜ 调优候选（2026-11-25 只读摸底，均未动手、未在真机测量）：
   - 运行 `scripts/check-progress.ts` 时 Node 会打印 ES module 重新解析的警告（仅开发工具，无功能影响）。
 - ✅ P2 已提交（见「已完成」，用户选择）：① 首页 5 个入口改成一排图标按钮，放在今日概览正下方（底部网格已删，testID 不变；「更多记录项目」显示为「更多项目」）；② 单项记录 / 倒数日 / 备忘录列表非空时顶部显示「点一下修改，长按可以删除」（`src/logic/listHint.ts`；倒数日只在有可长按的列表行时显示）；③ 数量快捷值 `src/logic/amountPresets.ts`：formula / breastmilk_bottle / pump 为 60–180 ml，water 为 30–120 ml，自定义类型和非 ml 单位不显示，当前值命中时高亮（`tests/amountPresets.test.ts`）。冒烟新增断言：首页不滚动可见 5 个入口、点 120 后填入 120、体重无快捷值、三处提示行、空列表无提示；配方奶快速录入由手输 100 改为点 120，下游期望同步。主 agent 复核：tsc 0 错误；npm test 564/564；深色、浅色完整冒烟均 0 FAIL、以 PASS 结尾；看过首页浅色 / 深色、快捷值、列表提示 4 张截图；模拟器已恢复浅色。真机：未验证。
 
 ## 已完成（新 → 旧，只记里程碑）
+- ✅ 2026-11-28 删除两个过时文档（用户授权）：`AGENTS.md`（opencode 时期规则，opencode 已停用，与 `CLAUDE.md` 重复）、`enen-life-journal-handoff.md`（未跟踪，内容停在 2026-11-25）。删后 PROGRESS.md 是唯一进度来源。
+- ✅ 2026-11-28 归档清理（用户选择「只删缓存与产物、保留依赖」）：删除 `smoke-out/`（8.1 GB）、`参考截图/`（4.3 MB）、`.expo/`、`scripts/__pycache__`、根目录与 `src/` 的 `.DS_Store`、`dist/_expo`、`dist/assets`、`dist/metadata.json`、`dist/enen-journal-v1.0.0-release.apk`（103 MB）；保留 `node_modules/`（6.3 GB）、`android/`（924 MB）、`migration-out/`（840 KB，项目内唯一副本）、`who-raw/`（276 KB）、`dist/enen-journal-v1.1.0-release.apk`（45 MB）。真机 / 业务代码均未受影响（只删未跟踪的缓存与产物）。
+- ✅ 2026-11-26 `bc29be9` 发布 v1.1.0（versionCode 21）：`dist/enen-journal-v1.1.0-release.apk`，46,800,749 B，SHA-256 `4c803012…b57ec`，包名 / 无 INTERNET / 签名 DN / prebuild 同步 / 仅 arm64 校验全部 OK；源码与 `876a41d` 相同，仅版本号不同。`publish-release.sh` 被权限禁止，主 agent 按其清单手动执行；tag `v1.1.0` + GitHub Release 已创建，资产哈希与本地一致。
+- ✅ 2026-11-26 推送：31 个 commit（`de63836..876a41d`）与 release 提交 `bc29be9` 均已推送到私有远端；推送前已确认仓库 visibility=PRIVATE。原先「是否发布 v1.0.1」的问题已由 v1.1.0 取代。
 - ✅ 2026-11-26 P2 体验改进（与本次 PROGRESS.md 更新同一提交）：首页入口前移到今日概览下、三个列表的长按提示、数量快捷值。深色、浅色完整冒烟均 PASS；真机：未验证。
 - ✅ 2026-11-26 冒烟加固（与本次 PROGRESS.md 更新同一提交）：[10] 点「开始」前回到顶部、点「结束」前状态栏守卫；[11e] 深色基线先切 theme-light；通用找元素 / 点元素函数加状态栏守卫。深色、浅色完整冒烟均 PASS。
 - ✅ 2026-11-26 `5e424a4` 首页状态栏遮挡条：内容一进入状态栏区域就盖上（`shouldCoverStatusBar`，7 条测试）。
