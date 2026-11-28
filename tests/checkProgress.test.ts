@@ -61,18 +61,28 @@ test('规则 b：dirty 文件晚于 PROGRESS.md → 失败并列出该路径', (
   );
 });
 
-test('规则 b：PROGRESS.md 自身、handoff、已删除文件（mtime null）、更旧文件都不误报', () => {
+test('规则 b：PROGRESS.md 自身、已删除文件（mtime null）、更旧文件都不误报', () => {
   const r = checkProgress(
     base({
       dirtyFiles: [
         { path: 'PROGRESS.md', mtimeMs: 1_000_100 },
-        { path: 'enen-life-journal-handoff.md', mtimeMs: 1_000_100 },
         { path: 'src/gone.ts', mtimeMs: null },
         { path: 'src/old.ts', mtimeMs: 999_999 },
       ],
     }),
   );
   assert.deepEqual(r, { ok: true, problems: [] });
+});
+
+test('规则 b：handoff 不再是忽略项，晚于 PROGRESS.md 会报（负例）', () => {
+  const r = checkProgress(
+    base({ dirtyFiles: [{ path: 'enen-life-journal-handoff.md', mtimeMs: 1_000_100 }] }),
+  );
+  assert.equal(r.ok, false, 'handoff 已删除 / 不再忽略，晚于 PROGRESS.md 时必须报错');
+  assert.ok(
+    r.problems.some((p) => p.includes('enen-life-journal-handoff.md')),
+    `problems 未列出 handoff：${r.problems.join('；')}`,
+  );
 });
 
 test('规则 c：进度未登记 HEAD 且 HEAD 未改 PROGRESS.md → 失败并提示 hash', () => {

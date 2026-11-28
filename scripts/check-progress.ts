@@ -30,8 +30,8 @@ export type ProgressInput = {
 
 export type ProgressResult = { ok: boolean; problems: string[] };
 
-/** 这些路径的改动不算「PROGRESS.md 过期」（进度文档自身与历史交接文件） */
-const IGNORED_PATHS: readonly string[] = ['PROGRESS.md', 'enen-life-journal-handoff.md'];
+/** 这些路径的改动不算「PROGRESS.md 过期」（进度文档自身） */
+const IGNORED_PATHS: readonly string[] = ['PROGRESS.md'];
 
 export function checkProgress(input: ProgressInput): ProgressResult {
   const problems: string[] = [];

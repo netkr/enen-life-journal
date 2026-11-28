@@ -32,7 +32,7 @@ import {
 /**
  * 倒数日的数据库读写与备份契约（2026-11-24）。
  * 覆盖：写入 / 置顶唯一 / 软删与撤销 / 备份往返 / 旧备份缺字段仍能导入 /
- * 严格解析的负例（AGENTS.md 硬规则 3）。
+ * 严格解析的负例（CLAUDE.md §4 硬规则 3）。
  */
 
 function freshDb(): { raw: DatabaseSync; db: Db } {

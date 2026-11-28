@@ -19,7 +19,7 @@ import { FUTURE_TOLERANCE_MS, localDayStart } from '../src/logic/recordTime.ts';
  * 底部滚轮时间面板的纯计算（2026-11-23）。
  *
  * 时区一律显式传 +08:00（480），单测不受运行环境时区影响。
- * 每条边界都配负例（AGENTS.md 硬规则 3）：月末 / 跨年 / 生日下界 / 未来时刻。
+ * 每条边界都配负例（CLAUDE.md §4 硬规则 3）：月末 / 跨年 / 生日下界 / 未来时刻。
  */
 
 const OFFSET = 480; // +08:00
