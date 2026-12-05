@@ -15,12 +15,12 @@
 
 | 编号 | 承诺原文 | 出现位置 | 如何验证 | 最后验证 |
 |---|---|---|---|---|
-| P1 | `- **零网络权限**：APK 不申请 `android.permission.INTERNET`（并在构建时校验），应用不联网、不主动上传数据；手机系统自带的云备份是否包含本应用数据，由手机设置决定；` | README.md 核心特点 | aapt2 dump permissions 中不得出现 android.permission.INTERNET（scripts/build-release.sh 已内置该校验） | 2026-11-24（文案改为与 PRD §1.5 决策一致的版本；权限实测见本次 build-release.sh 输出：无 INTERNET 权限） |
+| P1 | `- APK 不声明 `android.permission.INTERNET`（构建脚本会自动用 `aapt2` 复验），应用本身不联网、不接入统计 SDK，也不会主动上传任何内容。` | README.md 隐私与数据 | aapt2 dump permissions 中不得出现 android.permission.INTERNET（scripts/build-release.sh 已内置该校验） | 2026-12-05（文案同步改写，保持与 PRD §1.5 决策一致；权限实测见 build-release.sh 输出：无 INTERNET 权限） |
 | P2 | `- **导入（JSON）= 按 `id` upsert 合并**（**永不删除数据**）：已存在的记录被备份中的版本覆盖；**备份里没有的记录会保留**。` | PRD.md §6 通用要求（L384） | tests/backup.test.ts 的合并语义负例：「合并而非替换：备份外的 3 条现有记录在恢复后原样保留」「baby 合并：备份 name 为空串时保留本机 name」 | 2026-11-20（npm test 全绿） |
-| P3 | `- **纯离线**：数据保存在本机 SQLite（expo-sqlite），无账号、无云端、无统计 SDK；` | README.md 核心特点 | 同 P1 的 APK 权限检查（无 INTERNET 权限）+ npm test 全绿（无网络依赖） | 2026-11-20（同 P1 实测） |
+| P3 | `- 数据全部保存在本机 SQLite（`expo-sqlite`）中。需要留意的是，手机系统自带的云备份是否包含本应用数据，取决于手机自身的备份设置。` | README.md 隐私与数据 | 同 P1 的 APK 权限检查（无 INTERNET 权限）+ npm test 全绿（无网络依赖） | 2026-12-05（同 P1 实测） |
 | P4 | `**明确标注"仅供参考，以接种单位安排为准"**` | PRD.md §4.6 健康记录（L281） | tests/vaccineSchedule.test.ts：断言 `src/data/vaccine-schedule.ts` 的免责声明逐字为「本计划表仅供参考，以接种单位实际安排为准。」且 `app/vaccines.tsx` 含 `vaccines-disclaimer` testID、直接引用 `VACCINE_SCHEDULE_META.disclaimer`（不另写一份文案） | 2026-11-20（npm test 239 全绿，疫苗页已实现） |
 | P5 | `导出 JSON / CSV 与导入，用户永远能拿到自己的数据` | PRD.md §1.3 核心价值主张（L46） | tests/backup.test.ts 导出→导入往返 + tests/csv.test.ts | 2026-11-20（npm test 全绿） |
-| P6 | `- 所有数据仅保存在本机；**卸载 App 会丢失全部数据**；` | README.md 数据与备份 | 暂无自动化断言（数据库仅落本机文件系统，属实现事实）——**人工检查点** | 暂无自动化 |
+| P6 | `- 卸载 App 会清空本机数据，换手机或重装前请先在「我的 → 备份与恢复」里导出 JSON。` | README.md 隐私与数据 | 暂无自动化断言（数据库仅落本机文件系统，属实现事实）——**人工检查点** | 暂无自动化 |
 
 ### 备注
 
@@ -41,10 +41,9 @@
 | `报错退出，**绝不静默降级**` | 构建脚本失败策略（PRD L584），实现原则 |
 | `构建**报错中断**，绝不静默降级` | 构建脚本失败策略（PRD L587），实现原则 |
 | `加入 \`.gitignore\`，绝不入库` | 仓库卫生原则（敏感数据不入 git），非对用户的承诺 |
-| `，**绝不入库**；请自行做离机备份` | 仓库卫生原则（README 签名密钥不入 git），非对用户的承诺 |
+| `keystore 绝不入库` | 仓库卫生原则（README 签名密钥不入 git），非对用户的承诺 |
 | `无网络可 100% 使用；无 \`INTERNET\` 权限` | PRD 测试矩阵的离线场景判定行（测试预期），非对外文案 |
 | `它**永远等不到**` | 工具缺陷记录（uiautomator 行为描述），技术事实 |
 | `解析不出即 FAIL，绝不静默放行` | 冒烟守卫实现原则，非对用户的承诺 |
 | `idle 永不满足` | 技术事实描述（AOSP 无障碍链路行为） |
 | `首启免责横幅与 §10 隐私行同步去掉绝对化表述` | 决策记录（§10 隐私文案修正），非承诺 |
-| `真机绝不 \`pm clear\`` | 测试流程操作原则（防误清真机数据），非承诺 |
