@@ -30,33 +30,16 @@
    ```
 2. 升级新版本时直接覆盖安装即可，不要先卸载，否则会丢掉本地记录。
 
-## 本地构建与开发
+## 本地开发与构建
 
-技术栈：Expo (SDK 57) + React Native + expo-router + expo-sqlite + TypeScript。
-
-### 环境配置
-
-- **JDK**：在 `scripts/.local.env`（已 gitignore）里写一行 `export JAVA_HOME='/path/to/jdk'`。
-- **签名密钥**：release 签名配置放在仓库外的 `~/.config/enen-life-journal/release-signing.properties`，keystore 绝不入库。记得自行做好离机备份，丢了密钥就无法对已安装的 App 覆盖升级。
-
-### 常用命令
+基于 Expo (SDK 57)、React Native、`expo-router`、`expo-sqlite` 与 TypeScript。
 
 ```bash
-# 运行单测与类型检查
-npm test
-npx tsc --noEmit
-
-# 构建本地签名 release APK（会先跑 tsc 和 expo prebuild）
-./scripts/build-android.sh
-
-# 发布构建与校验（更新版本号、校验权限与签名、输出 SHA-256）
-./scripts/build-release.sh 1.1.0
-
-# 推送 tag 并创建 GitHub Release（不带 --yes 时只打印清单，不执行）
-./scripts/publish-release.sh 1.1.0 --yes
+npm install
+npm test                # 运行单测
+npx tsc --noEmit        # 类型检查
+./scripts/build-android.sh   # 本地构建 Android release APK（需在 scripts/.local.env 配置 JAVA_HOME 及本机签名）
 ```
-
-其他开发检查：依赖健康可看 `npx expo-doctor` 与 `npm ls`；UI 冒烟测试可在启动模拟器后运行 `scripts/smoke-android.sh [serial]`（默认 `emulator-5554`，加 `SMOKE_NIGHT=1` 会跑深色路径；注意脚本会在模拟器上 `pm clear`，不要直接对存有真实数据的手机执行）。
 
 ## 参考来源与免责声明
 
